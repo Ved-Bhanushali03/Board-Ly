@@ -1,0 +1,393 @@
+/* ==========================================================================
+   Register.css
+   Core CSS (no Tailwind) implementing the Boardly "Industrial Humanist"
+   design system: deep charcoal surfaces, glassmorphism panel, Electric
+   Indigo primary accent, Geist/Inter type pairing.
+   ========================================================================== */
+
+:root {
+  /* -- Color tokens (from design system) -- */
+  --color-surface: #131314;
+  --color-surface-dim: #131314;
+  --color-surface-bright: #39393a;
+  --color-surface-container-lowest: #0e0e0f;
+  --color-surface-container-low: #1b1b1c;
+  --color-surface-container: #1f1f20;
+  --color-surface-container-high: #2a2a2b;
+  --color-surface-container-highest: #353436;
+  --color-surface-variant: #353436;
+
+  --color-on-surface: #e5e2e3;
+  --color-on-surface-variant: #c7c4d7;
+
+  --color-outline: #908fa0;
+  --color-outline-variant: #464554;
+
+  --color-primary: #c0c1ff;
+  --color-on-primary: #1000a9;
+  --color-primary-container: #8083ff;
+  --color-on-primary-container: #0d0096;
+
+  --color-secondary: #ffb2b7;
+  --color-on-secondary: #67001b;
+
+  --color-tertiary: #4edea3;
+  --color-on-tertiary: #003824;
+
+  --color-error: #ffb4ab;
+  --color-on-error: #690005;
+  --color-error-container: #93000a;
+  --color-on-error-container: #ffdad6;
+
+  /* Brand-specific accents (from brand brief, mapped onto the tokens above) */
+  --color-electric-indigo: #6366f1;
+  --color-soft-coral: #f43f5e;
+  --color-minty-sage: #10b981;
+
+  /* -- Typography -- */
+  --font-headline: "Geist", ui-sans-serif, system-ui, sans-serif;
+  --font-body: "Inter", ui-sans-serif, system-ui, sans-serif;
+
+  /* -- Spacing (4px baseline grid) -- */
+  --space-xs: 4px;
+  --space-sm: 8px;
+  --space-md: 16px;
+  --space-lg: 24px;
+  --space-xl: 40px;
+
+  /* -- Radius -- */
+  --radius-sm: 0.25rem;
+  --radius-default: 0.5rem;
+  --radius-md: 0.75rem;
+  --radius-lg: 1rem;
+  --radius-xl: 1.5rem;
+  --radius-full: 9999px;
+
+  /* -- Elevation -- */
+  --shadow-panel: 0px 10px 30px rgba(0, 0, 0, 0.5);
+  --glow-primary: 0 0 20px rgba(192, 193, 255, 0.3);
+}
+
+/* ==========================================================================
+   Page shell
+   ========================================================================== */
+
+.register-page {
+  min-height: 100vh;
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: var(--space-lg);
+  background-color: var(--color-surface);
+  background-image: radial-gradient(circle, #3f3f40 1px, transparent 1px);
+  background-size: 24px 24px;
+  font-family: var(--font-body);
+  color: var(--color-on-surface);
+  box-sizing: border-box;
+}
+
+.register-page *,
+.register-page *::before,
+.register-page *::after {
+  box-sizing: border-box;
+}
+
+/* ==========================================================================
+   Brand lockup
+   ========================================================================== */
+
+.register-brand {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-sm);
+  margin-bottom: var(--space-lg);
+}
+
+.register-brand-logo {
+  height: 32px;
+  width: auto;
+}
+
+.register-brand-name {
+  font-family: var(--font-headline);
+  font-size: 20px;
+  font-weight: 700;
+  color: var(--color-on-surface);
+  letter-spacing: -0.01em;
+}
+
+/* ==========================================================================
+   Glass panel (card)
+   ========================================================================== */
+
+.register-card {
+  width: 100%;
+  max-width: 440px;
+  background: rgba(45, 45, 46, 0.8);
+  backdrop-filter: blur(24px);
+  -webkit-backdrop-filter: blur(24px);
+  border: 1px solid var(--color-outline-variant);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-panel);
+  padding: var(--space-xl) var(--space-lg);
+}
+
+.register-header {
+  text-align: center;
+  margin-bottom: var(--space-lg);
+}
+
+.register-title {
+  font-family: var(--font-headline);
+  font-size: 24px;
+  font-weight: 600;
+  line-height: 32px;
+  color: var(--color-on-surface);
+  margin: 0 0 var(--space-xs) 0;
+}
+
+.register-subtitle {
+  font-family: var(--font-body);
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--color-on-surface-variant);
+  margin: 0;
+}
+
+/* ==========================================================================
+   Form
+   ========================================================================== */
+
+.register-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-md);
+}
+
+.register-field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-xs);
+}
+
+.register-label {
+  font-family: var(--font-headline);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  text-transform: uppercase;
+  color: var(--color-on-surface-variant);
+}
+
+.register-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.register-input {
+  width: 100%;
+  background: transparent;
+  border: none;
+  border-bottom: 1px solid var(--color-outline-variant);
+  padding: var(--space-sm) var(--space-xs);
+  font-family: var(--font-body);
+  font-size: 16px;
+  color: var(--color-on-surface);
+  outline: none;
+  transition: border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.register-input::placeholder {
+  color: var(--color-outline);
+}
+
+.register-input:focus {
+  border-bottom-color: var(--color-electric-indigo);
+  box-shadow: 0 1px 0 0 var(--color-electric-indigo);
+}
+
+.register-input.has-error {
+  border-bottom-color: var(--color-error);
+}
+
+.register-toggle-visibility {
+  position: absolute;
+  right: var(--space-xs);
+  background: transparent;
+  border: none;
+  color: var(--color-outline);
+  font-family: var(--font-body);
+  font-size: 12px;
+  cursor: pointer;
+  padding: var(--space-xs);
+}
+
+.register-toggle-visibility:hover {
+  color: var(--color-on-surface);
+}
+
+.register-error-text {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--color-error);
+}
+
+.register-hint-text {
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--color-outline);
+}
+
+/* -- Checkbox row -- */
+
+.register-checkbox-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-sm);
+  margin-top: var(--space-xs);
+}
+
+.register-checkbox {
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  accent-color: var(--color-electric-indigo);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.register-checkbox-label {
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--color-on-surface-variant);
+}
+
+.register-checkbox-label a {
+  color: var(--color-primary);
+  text-decoration: none;
+}
+
+.register-checkbox-label a:hover {
+  text-decoration: underline;
+}
+
+/* -- Primary button -- */
+
+.register-submit {
+  margin-top: var(--space-sm);
+  width: 100%;
+  padding: var(--space-sm) var(--space-md);
+  background-color: var(--color-electric-indigo);
+  color: #ffffff;
+  font-family: var(--font-headline);
+  font-size: 14px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+  border: none;
+  border-radius: var(--radius-default);
+  cursor: pointer;
+  transition: box-shadow 0.2s ease, transform 0.1s ease, opacity 0.2s ease;
+}
+
+.register-submit:hover {
+  box-shadow: var(--glow-primary);
+}
+
+.register-submit:active {
+  transform: scale(0.98);
+}
+
+.register-submit:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+/* -- Divider -- */
+
+.register-divider {
+  display: flex;
+  align-items: center;
+  gap: var(--space-sm);
+  margin: var(--space-md) 0;
+}
+
+.register-divider-line {
+  flex: 1;
+  height: 1px;
+  background-color: var(--color-outline-variant);
+}
+
+.register-divider-text {
+  font-size: 12px;
+  color: var(--color-outline);
+  white-space: nowrap;
+}
+
+/* -- Secondary (ghost) button -- */
+
+.register-secondary-button {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-sm);
+  padding: var(--space-sm) var(--space-md);
+  background: transparent;
+  color: var(--color-on-surface);
+  font-family: var(--font-body);
+  font-size: 14px;
+  font-weight: 500;
+  border: 1px solid var(--color-outline-variant);
+  border-radius: var(--radius-default);
+  cursor: pointer;
+  transition: background-color 0.2s ease, border-color 0.2s ease;
+}
+
+.register-secondary-button:hover {
+  background-color: var(--color-surface-container-high);
+  border-color: var(--color-outline);
+}
+
+.register-secondary-icon {
+  width: 18px;
+  height: 18px;
+}
+
+/* -- Footer link -- */
+
+.register-footer {
+  text-align: center;
+  margin-top: var(--space-lg);
+  font-size: 14px;
+  color: var(--color-on-surface-variant);
+}
+
+.register-footer a {
+  color: var(--color-primary);
+  font-weight: 600;
+  text-decoration: none;
+}
+
+.register-footer a:hover {
+  text-decoration: underline;
+}
+
+/* ==========================================================================
+   Responsive
+   ========================================================================== */
+
+@media (max-width: 480px) {
+  .register-card {
+    padding: var(--space-lg) var(--space-md);
+    border-radius: var(--radius-lg);
+  }
+
+  .register-title {
+    font-size: 20px;
+    line-height: 28px;
+  }
+}
