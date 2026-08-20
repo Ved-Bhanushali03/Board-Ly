@@ -1,7 +1,6 @@
 import React, { createContext, useContext, useState, useEffect } from "react";
 import axios from "axios";
 
-// Default API base URL from backend port 9090
 const API_URL = "http://localhost:9090";
 
 const api = axios.create({
@@ -18,7 +17,6 @@ export const AuthProvider = ({ children }) => {
   const [token, setToken] = useState(() => localStorage.getItem("boardly_token"));
   const [loading, setLoading] = useState(true);
 
-  // Set Authorization header whenever token changes
   useEffect(() => {
     if (token) {
       api.defaults.headers.common["Authorization"] = `Bearer ${token}`;
@@ -32,7 +30,6 @@ export const AuthProvider = ({ children }) => {
     }
   }, [token]);
 
-  // Fetch authenticated user profile
   const fetchCurrentUser = async () => {
     try {
       const response = await api.get("/api/users/me");
@@ -40,14 +37,12 @@ export const AuthProvider = ({ children }) => {
         setUser(response.data.user);
       }
     } catch (error) {
-      console.warn("Session expired or invalid token:", error.message);
       logout();
     } finally {
       setLoading(false);
     }
   };
 
-  // Register user
   const register = async (userData) => {
     try {
       const response = await api.post("/api/users/register", userData);
@@ -69,7 +64,6 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  // Login user
   const login = async (credentials) => {
     try {
       const response = await api.post("/api/users/login", credentials);
@@ -91,7 +85,6 @@ export const AuthProvider = ({ children }) => {
     }
   };
 
-  // Logout
   const logout = () => {
     setToken(null);
     setUser(null);

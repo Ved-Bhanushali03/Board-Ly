@@ -3,29 +3,26 @@ const cors = require("cors");
 const dotenv = require("dotenv");
 const connectDB = require("./models/db");
 const authRouter = require("./routes/authRouter");
+const boardRouter = require("./routes/boardRouter");
 
-// Load environment variables
 dotenv.config();
 
-// Connect to MongoDB
 connectDB();
 
 const app = express();
 
-// Middlewares
 app.use(cors({
-  origin: "*", // In production this can be configured to frontend URL
+  origin: "*",
   credentials: true,
 }));
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
 
-// Routes
 app.use("/api/users", authRouter);
 app.use("/api/auth", authRouter);
-app.use("/", authRouter); // Also mount at root for /register, /login convenience
+app.use("/api/boards", boardRouter);
+app.use("/", authRouter);
 
-// Health check endpoint
 app.get("/health-check", (req, res) => {
   res.status(200).json({
     status: "ok",
@@ -34,7 +31,6 @@ app.get("/health-check", (req, res) => {
   });
 });
 
-// 404 Not Found Handler
 app.use((req, res, next) => {
   res.status(404).json({
     success: false,
@@ -42,7 +38,6 @@ app.use((req, res, next) => {
   });
 });
 
-// Centralized Error Handler
 app.use((err, req, res, next) => {
   console.error("Unhandled Server Error:", err);
   res.status(err.status || 500).json({
@@ -51,8 +46,7 @@ app.use((err, req, res, next) => {
   });
 });
 
-// Start Server
 const PORT = process.env.PORT || 9090;
 app.listen(PORT, () => {
-  console.log(` Board-Ly API Server running at http://localhost:${PORT}`);
+  console.log(`Board-Ly API Server running at http://localhost:${PORT}`);
 });

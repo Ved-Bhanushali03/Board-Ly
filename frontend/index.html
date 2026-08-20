@@ -1,16 +1,130 @@
 <!doctype html>
-<html lang="en">
+<html class="dark" lang="en">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/vite.svg" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Boardly — Real-Time Collaborative Whiteboard</title>
-    <!-- Google Fonts: Geist for headlines/labels & Inter for body -->
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600;700;800&family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+    <script src="https://cdn.tailwindcss.com?plugins=forms,container-queries"></script>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=Geist:wght@400;500;600;700;900&display=swap" rel="stylesheet" />
+    <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:wght,FILL@100..700,0..1&display=swap" rel="stylesheet" />
+    <script id="tailwind-config">
+      tailwind.config = {
+        darkMode: "class",
+        theme: {
+          extend: {
+            colors: {
+              "on-tertiary-container": "#000703",
+              "on-error-container": "#ffdad6",
+              "primary-container": "#8083ff",
+              "inverse-on-surface": "#303031",
+              "on-surface": "#e5e2e3",
+              "outline-variant": "#464554",
+              "on-primary-fixed": "#07006c",
+              "tertiary-container": "#00885d",
+              "surface-container-lowest": "#0e0e0f",
+              "inverse-surface": "#e5e2e3",
+              "primary-fixed-dim": "#c0c1ff",
+              "secondary": "#ffb2b7",
+              "background": "#131314",
+              "tertiary-fixed": "#6ffbbe",
+              "surface": "#131314",
+              "on-background": "#e5e2e3",
+              "on-surface-variant": "#c7c4d7",
+              "surface-variant": "#353436",
+              "on-secondary-container": "#ffc2c4",
+              "surface-tint": "#c0c1ff",
+              "primary-fixed": "#e1e0ff",
+              "secondary-fixed": "#ffdadb",
+              "on-secondary": "#67001b",
+              "on-primary-container": "#0d0096",
+              "secondary-fixed-dim": "#ffb2b7",
+              "error-container": "#93000a",
+              "surface-dim": "#131314",
+              "tertiary": "#4edea3",
+              "on-error": "#690005",
+              "error": "#ffb4ab",
+              "outline": "#908fa0",
+              "inverse-primary": "#494bd6",
+              "surface-container-highest": "#353436",
+              "on-secondary-fixed-variant": "#92002a",
+              "on-tertiary-fixed-variant": "#005236",
+              "on-primary-fixed-variant": "#2f2ebe",
+              "primary": "#c0c1ff",
+              "surface-bright": "#39393a",
+              "secondary-container": "#b50036",
+              "on-primary": "#1000a9",
+              "surface-container-low": "#1b1b1c",
+              "surface-container": "#1f1f20",
+              "tertiary-fixed-dim": "#4edea3",
+              "on-tertiary": "#003824",
+              "on-tertiary-fixed": "#002113",
+              "surface-container-high": "#2a2a2b",
+              "on-secondary-fixed": "#40000d"
+            },
+            borderRadius: {
+              "DEFAULT": "0.25rem",
+              "lg": "0.5rem",
+              "xl": "0.75rem",
+              "full": "9999px"
+            },
+            spacing: {
+              "xs": "4px",
+              "md": "16px",
+              "unit": "4px",
+              "toolbar-gap": "12px",
+              "canvas-margin": "24px",
+              "sm": "8px",
+              "lg": "24px",
+              "xl": "40px"
+            },
+            fontFamily: {
+              "body-md": ["Inter"],
+              "label-sm": ["Geist"],
+              "body-lg": ["Inter"],
+              "headline-xl": ["Geist"],
+              "body-sm": ["Inter"],
+              "headline-lg": ["Geist"],
+              "headline-lg-mobile": ["Geist"],
+              "label-md": ["Geist"],
+              "headline-md": ["Geist"]
+            }
+          }
+        }
+      }
+    </script>
+    <style>
+      .glass-panel {
+        background: rgba(45, 45, 46, 0.8);
+        backdrop-filter: blur(24px);
+        border: 1px solid rgba(63, 63, 64, 1);
+      }
+      .canvas-bg {
+        background-color: #131314;
+        background-image: radial-gradient(circle, #3F3F40 1px, transparent 1px);
+        background-size: 24px 24px;
+      }
+      .glow-primary:hover {
+        box-shadow: 0 0 20px rgba(192, 193, 255, 0.3);
+      }
+      .material-symbols-outlined {
+        font-variation-settings: 'FILL' 0, 'wght' 400, 'GRAD' 0, 'opsz' 24;
+      }
+      .board-card:hover .preview-overlay {
+        opacity: 1;
+      }
+      .scrollbar-hide::-webkit-scrollbar {
+        display: none;
+      }
+      .scrollbar-hide {
+        -ms-overflow-style: none;
+        scrollbar-width: none;
+      }
+    </style>
   </head>
-  <body>
+  <body class="bg-surface text-on-surface font-body-md min-h-screen">
     <div id="root"></div>
     <script type="module" src="/src/main.jsx"></script>
   </body>

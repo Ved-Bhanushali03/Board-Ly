@@ -1,9 +1,6 @@
 const mongoose = require("mongoose");
+const bcrypt = require("bcryptjs");
 
-/**
- * User Schema Definition
- * Stores user account details and automatically records server-side timestamps.
- */
 const userSchema = new mongoose.Schema(
   {
     name: {
@@ -27,18 +24,28 @@ const userSchema = new mongoose.Schema(
       type: String,
       required: [true, "Password is required"],
       minlength: [6, "Password must be at least 6 characters long"],
+      select: false,
     },
-    // Explicit registration timestamp captured automatically on the backend
+    avatarColor: {
+      type: String,
+      default: "#6366f1",
+    },
     registeredAt: {
       type: Date,
       default: Date.now,
     },
+    lastLoginAt: {
+      type: Date,
+    },
   },
   {
-    // Automatically creates 'createdAt' and 'updatedAt' fields with exact date & time
     timestamps: true,
   }
 );
+
+userSchema.methods.matchPassword = async function (enteredPassword) {
+  return await bcrypt.compare(enteredPassword, this.password);
+};
 
 const User = mongoose.model("User", userSchema);
 

@@ -4,15 +4,15 @@ import { AuthProvider, useAuth } from "./context/AuthContext";
 import Register from "./pages/Register";
 import Login from "./pages/Login";
 import Dashboard from "./pages/Dashboard";
+import Whiteboard from "./pages/Whiteboard";
 
-// Protected Route Component
 const ProtectedRoute = ({ children }) => {
   const { isAuthenticated, loading } = useAuth();
 
   if (loading) {
     return (
-      <div className="canvas-bg" style={{ justifyContent: "center" }}>
-        <div className="auth-spinner" style={{ width: "32px", height: "32px", borderWidth: "3px" }} />
+      <div className="canvas-bg min-h-screen flex items-center justify-center">
+        <div className="w-8 h-8 rounded-full border-2 border-primary border-t-transparent animate-spin" />
       </div>
     );
   }
@@ -24,14 +24,13 @@ const ProtectedRoute = ({ children }) => {
   return children;
 };
 
-// Public Only Route (redirects to dashboard if already logged in)
 const PublicOnlyRoute = ({ children }) => {
   const { isAuthenticated, loading } = useAuth();
 
   if (loading) {
     return (
-      <div className="canvas-bg" style={{ justifyContent: "center" }}>
-        <div className="auth-spinner" style={{ width: "32px", height: "32px", borderWidth: "3px" }} />
+      <div className="canvas-bg min-h-screen flex items-center justify-center">
+        <div className="w-8 h-8 rounded-full border-2 border-primary border-t-transparent animate-spin" />
       </div>
     );
   }
@@ -48,10 +47,7 @@ function App() {
     <AuthProvider>
       <BrowserRouter>
         <Routes>
-          {/* Default Route */}
           <Route path="/" element={<Navigate to="/register" replace />} />
-
-          {/* Public Auth Routes */}
           <Route
             path="/register"
             element={
@@ -68,8 +64,6 @@ function App() {
               </PublicOnlyRoute>
             }
           />
-
-          {/* Protected App Routes */}
           <Route
             path="/dashboard"
             element={
@@ -78,8 +72,14 @@ function App() {
               </ProtectedRoute>
             }
           />
-
-          {/* Fallback */}
+          <Route
+            path="/board/:id"
+            element={
+              <ProtectedRoute>
+                <Whiteboard />
+              </ProtectedRoute>
+            }
+          />
           <Route path="*" element={<Navigate to="/register" replace />} />
         </Routes>
       </BrowserRouter>

@@ -1,381 +1,541 @@
-import React from "react";
-import { Link } from "react-router-dom";
+import React, { useState, useEffect, useMemo } from "react";
+import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
+import { fetchUserBoards, createNewBoard, removeBoard } from "../services/boardService";
+
+const gradients = [
+  "from-indigo-950/80 via-slate-900 to-indigo-900/40",
+  "from-rose-950/80 via-zinc-900 to-slate-900",
+  "from-emerald-950/80 via-neutral-900 to-teal-950/50",
+  "from-purple-950/80 via-stone-900 to-fuchsia-950/40",
+  "from-blue-950/80 via-zinc-900 to-cyan-950/40",
+];
+
+const formatRelativeTime = (dateString) => {
+  if (!dateString) return "Just now";
+  const date = new Date(dateString);
+  const now = new Date();
+  const diffInSeconds = Math.floor((now - date) / 1000);
+
+  if (diffInSeconds < 60) return "Just now";
+  if (diffInSeconds < 3600) return `${Math.floor(diffInSeconds / 60)}m ago`;
+  if (diffInSeconds < 86400) return `${Math.floor(diffInSeconds / 3600)}h ago`;
+  if (diffInSeconds < 172800) return "Yesterday";
+  return date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
+};
 
 const Dashboard = () => {
   const { user, logout } = useAuth();
+  const navigate = useNavigate();
+
+  const [boards, setBoards] = useState([]);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [viewMode, setViewMode] = useState("grid");
+
+  const [isModalOpen, setIsModalOpen] = useState(false);
+  const [boardTitle, setBoardTitle] = useState("");
+  const [boardDescription, setBoardDescription] = useState("");
+  const [isCreating, setIsCreating] = useState(false);
+  const [createError, setCreateError] = useState("");
+
+  const [showUserMenu, setShowUserMenu] = useState(false);
+  const [activeBoardMenu, setActiveBoardMenu] = useState(null);
+
+  useEffect(() => {
+    loadBoards();
+  }, []);
+
+  const loadBoards = async () => {
+    try {
+      setLoading(true);
+      setError("");
+      const data = await fetchUserBoards();
+      if (data.success) {
+        setBoards(data.boards || []);
+      }
+    } catch (err) {
+      setError(err.response?.data?.message || "Failed to load your whiteboards");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleCreateBoard = async (e) => {
+    e.preventDefault();
+    if (!boardTitle.trim()) {
+      setCreateError("Please enter a whiteboard title");
+      return;
+    }
+
+    try {
+      setIsCreating(true);
+      setCreateError("");
+      const response = await createNewBoard({
+        title: boardTitle.trim(),
+        description: boardDescription.trim(),
+      });
+
+      if (response.success && response.board) {
+        setBoardTitle("");
+        setBoardDescription("");
+        setIsModalOpen(false);
+        navigate(`/board/${response.board._id}`);
+      }
+    } catch (err) {
+      setCreateError(err.response?.data?.message || "Failed to create whiteboard");
+    } finally {
+      setIsCreating(false);
+    }
+  };
+
+  const handleDeleteBoard = async (e, boardId) => {
+    e.stopPropagation();
+    setActiveBoardMenu(null);
+    if (!window.confirm("Are you sure you want to delete this whiteboard?")) return;
+
+    try {
+      const response = await removeBoard(boardId);
+      if (response.success) {
+        setBoards((prev) => prev.filter((b) => b._id !== boardId));
+      }
+    } catch (err) {
+      alert(err.response?.data?.message || "Could not delete whiteboard");
+    }
+  };
+
+  const filteredBoards = useMemo(() => {
+    if (!searchQuery.trim()) return boards;
+    const query = searchQuery.toLowerCase().trim();
+    return boards.filter(
+      (b) =>
+        b.title.toLowerCase().includes(query) ||
+        (b.description && b.description.toLowerCase().includes(query))
+    );
+  }, [boards, searchQuery]);
+
+  const userInitials = useMemo(() => {
+    if (!user?.name) return "U";
+    return user.name
+      .split(" ")
+      .map((n) => n[0])
+      .slice(0, 2)
+      .join("")
+      .toUpperCase();
+  }, [user?.name]);
 
   return (
-    <div className="canvas-bg" style={{ alignItems: "flex-start", padding: "40px 20px" }}>
-      <div
-        style={{
-          width: "100%",
-          maxWidth: "960px",
-          margin: "0 auto",
-          zIndex: 1,
-        }}
-      >
-        {/* Top Navigation Bar */}
-        <header
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            background: "rgba(31, 31, 32, 0.85)",
-            backdropFilter: "blur(24px)",
-            border: "1px solid rgba(70, 69, 84, 0.6)",
-            borderRadius: "var(--radius-xl)",
-            padding: "16px 24px",
-            marginBottom: "32px",
-            boxShadow: "var(--shadow-card)",
-          }}
-        >
-          <div style={{ display: "flex", alignItems: "center", gap: "12px" }}>
-            <div
-              style={{
-                width: "36px",
-                height: "36px",
-                background: "linear-gradient(135deg, var(--color-electric-indigo), #3b82f6)",
-                borderRadius: "var(--radius-md)",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                boxShadow: "var(--glow-indigo)",
-              }}
-            >
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="#fff" strokeWidth="2.2">
-                <rect width="18" height="18" x="3" y="3" rx="2" />
-                <path d="M3 9h18" />
-                <path d="M9 21V9" />
-              </svg>
+    <div className="min-h-screen bg-surface text-on-surface flex flex-col canvas-bg selection:bg-primary-container selection:text-on-primary-container">
+      <header className="sticky top-0 z-40 flex justify-between items-center w-full px-lg h-16 bg-surface/85 backdrop-blur-xl border-b border-outline-variant shadow-sm">
+        <div className="flex items-center gap-md">
+          <div className="flex items-center gap-2 cursor-pointer" onClick={() => navigate("/dashboard")}>
+            <div className="w-8 h-8 rounded-lg bg-primary-container flex items-center justify-center text-on-primary-container shadow-md">
+              <span className="material-symbols-outlined text-[20px]" style={{ fontVariationSettings: "'FILL' 1" }}>
+                draw
+              </span>
             </div>
-            <span
-              style={{
-                fontFamily: "var(--font-headline)",
-                fontSize: "20px",
-                fontWeight: "700",
-                color: "var(--color-on-surface)",
-              }}
-            >
-              Board<span style={{ color: "var(--color-primary)" }}>ly</span>
+            <span className="font-headline-md text-headline-md font-bold tracking-tight text-on-surface">
+              Boardly
             </span>
           </div>
-
-          <div style={{ display: "flex", alignItems: "center", gap: "16px" }}>
-            {/* User Avatar & Name */}
-            <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-              <div
-                style={{
-                  width: "38px",
-                  height: "38px",
-                  borderRadius: "50%",
-                  backgroundColor: user?.avatarColor || "var(--color-electric-indigo)",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  fontFamily: "var(--font-headline)",
-                  fontWeight: "700",
-                  fontSize: "14px",
-                  color: "#ffffff",
-                  boxShadow: "0 2px 8px rgba(0,0,0,0.4)",
-                }}
-              >
-                {user?.name ? user.name.substring(0, 2).toUpperCase() : "U"}
-              </div>
-              <div style={{ display: "flex", flexDirection: "column" }}>
-                <span
-                  style={{
-                    fontFamily: "var(--font-headline)",
-                    fontSize: "14px",
-                    fontWeight: "600",
-                    color: "var(--color-on-surface)",
-                  }}
-                >
-                  {user?.name || "Collaborator"}
-                </span>
-                <span style={{ fontSize: "12px", color: "var(--color-outline)" }}>
-                  {user?.email || "user@boardly.io"}
-                </span>
-              </div>
-            </div>
-
-            {/* Sign out button */}
-            <button
-              onClick={logout}
-              style={{
-                background: "transparent",
-                border: "1px solid var(--color-outline-variant)",
-                borderRadius: "var(--radius-default)",
-                color: "var(--color-on-surface-variant)",
-                padding: "8px 14px",
-                fontSize: "13px",
-                fontFamily: "var(--font-headline)",
-                fontWeight: "600",
-                cursor: "pointer",
-                transition: "all 0.2s ease",
-              }}
-              onMouseOver={(e) => {
-                e.currentTarget.style.backgroundColor = "var(--color-surface-container-high)";
-                e.currentTarget.style.color = "var(--color-error)";
-                e.currentTarget.style.borderColor = "rgba(255, 180, 171, 0.4)";
-              }}
-              onMouseOut={(e) => {
-                e.currentTarget.style.backgroundColor = "transparent";
-                e.currentTarget.style.color = "var(--color-on-surface-variant)";
-                e.currentTarget.style.borderColor = "var(--color-outline-variant)";
-              }}
-            >
-              Sign Out
+          <nav className="hidden md:flex gap-lg ml-xl">
+            <button className="font-body-md text-primary border-b-2 border-primary pb-2 font-medium">
+              Whiteboards
             </button>
-          </div>
-        </header>
+          </nav>
+        </div>
 
-        {/* Hero Welcome banner */}
-        <section
-          style={{
-            background: "rgba(31, 31, 32, 0.85)",
-            backdropFilter: "blur(24px)",
-            border: "1px solid rgba(70, 69, 84, 0.6)",
-            borderRadius: "var(--radius-xl)",
-            padding: "36px 32px",
-            marginBottom: "32px",
-            boxShadow: "var(--shadow-card)",
-            position: "relative",
-            overflow: "hidden",
-          }}
-        >
-          <div
-            style={{
-              position: "absolute",
-              top: "-50px",
-              right: "-50px",
-              width: "200px",
-              height: "200px",
-              background: "radial-gradient(circle, rgba(99, 102, 241, 0.2), transparent 70%)",
-              pointerEvents: "none",
-            }}
-          />
-          <div
-            style={{
-              display: "inline-flex",
-              alignItems: "center",
-              gap: "6px",
-              backgroundColor: "rgba(0, 136, 93, 0.2)",
-              border: "1px solid rgba(78, 222, 163, 0.3)",
-              color: "var(--color-tertiary)",
-              padding: "4px 12px",
-              borderRadius: "var(--radius-full)",
-              fontSize: "12px",
-              fontWeight: "600",
-              marginBottom: "16px",
-            }}
-          >
-            <span
-              style={{
-                width: "6px",
-                height: "6px",
-                borderRadius: "50%",
-                backgroundColor: "var(--color-minty-sage)",
-              }}
+        <div className="flex items-center gap-md">
+          <div className="relative group hidden sm:block">
+            <span className="material-symbols-outlined absolute left-3 top-1/2 -translate-y-1/2 text-on-surface-variant group-focus-within:text-primary transition-colors text-[20px]">
+              search
+            </span>
+            <input
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              placeholder="Search your whiteboards..."
+              type="text"
+              className="bg-surface-container-high border border-outline-variant/60 rounded-full pl-10 pr-lg py-1.5 font-body-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-primary focus:border-primary w-64 transition-all"
             />
-            <span>Authenticated with JWT Token</span>
+            {searchQuery && (
+              <button
+                onClick={() => setSearchQuery("")}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-outline hover:text-on-surface text-[14px]"
+              >
+                <span className="material-symbols-outlined text-[16px]">close</span>
+              </button>
+            )}
           </div>
 
-          <h1
-            style={{
-              fontFamily: "var(--font-headline)",
-              fontSize: "32px",
-              fontWeight: "700",
-              letterSpacing: "-0.02em",
-              color: "var(--color-on-surface)",
-              marginBottom: "10px",
-            }}
-          >
-            Welcome back, {user?.name?.split(" ")[0] || "Creator"}! 👋
-          </h1>
-          <p
-            style={{
-              fontSize: "15px",
-              lineHeight: "24px",
-              color: "var(--color-on-surface-variant)",
-              maxWidth: "600px",
-            }}
-          >
-            Your Boardly workspace is ready. You are securely logged in with JWT
-            authentication. You can create a whiteboard or join an existing session with a room code.
-          </p>
+          <div className="flex items-center gap-sm">
+            <div className="relative">
+              <div
+                onClick={() => setShowUserMenu(!showUserMenu)}
+                className="w-9 h-9 rounded-full flex items-center justify-center font-bold text-[12px] text-white cursor-pointer active:scale-95 transition-transform shadow-md border border-outline-variant"
+                style={{ backgroundColor: user?.avatarColor || "#6366f1" }}
+              >
+                {userInitials}
+              </div>
 
-          <div style={{ display: "flex", gap: "12px", marginTop: "24px", flexWrap: "wrap" }}>
-            <button
-              style={{
-                padding: "12px 20px",
-                backgroundColor: "var(--color-electric-indigo)",
-                color: "#ffffff",
-                border: "none",
-                borderRadius: "var(--radius-default)",
-                fontFamily: "var(--font-headline)",
-                fontSize: "14px",
-                fontWeight: "600",
-                cursor: "pointer",
-                boxShadow: "var(--glow-indigo)",
-                display: "flex",
-                alignItems: "center",
-                gap: "8px",
-              }}
-            >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.5">
-                <line x1="12" y1="5" x2="12" y2="19" />
-                <line x1="5" y1="12" x2="19" y2="12" />
-              </svg>
-              <span>Create New Board (FR-01)</span>
-            </button>
-
-            <button
-              style={{
-                padding: "12px 20px",
-                backgroundColor: "transparent",
-                color: "var(--color-on-surface)",
-                border: "1px solid var(--color-outline-variant)",
-                borderRadius: "var(--radius-default)",
-                fontFamily: "var(--font-headline)",
-                fontSize: "14px",
-                fontWeight: "600",
-                cursor: "pointer",
-                display: "flex",
-                alignItems: "center",
-                gap: "8px",
-              }}
-            >
-              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
-                <path d="M15 3h4a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-4" />
-                <polyline points="10 17 15 12 10 7" />
-                <line x1="15" y1="12" x2="3" y2="12" />
-              </svg>
-              <span>Join with Room Code (FR-02)</span>
-            </button>
-          </div>
-        </section>
-
-        {/* Feature Cards Grid */}
-        <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(260px, 1fr))", gap: "20px" }}>
-          <div
-            style={{
-              background: "rgba(31, 31, 32, 0.7)",
-              border: "1px solid rgba(70, 69, 84, 0.5)",
-              borderRadius: "var(--radius-lg)",
-              padding: "24px",
-            }}
-          >
-            <div
-              style={{
-                width: "36px",
-                height: "36px",
-                borderRadius: "8px",
-                backgroundColor: "rgba(99, 102, 241, 0.15)",
-                color: "var(--color-primary)",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                marginBottom: "16px",
-              }}
-            >
-              🎨
+              {showUserMenu && (
+                <div
+                  className="absolute right-0 mt-2 w-56 rounded-xl glass-panel border border-outline-variant shadow-2xl py-2 z-50 animate-in fade-in zoom-in-95 duration-150"
+                  onMouseLeave={() => setShowUserMenu(false)}
+                >
+                  <div className="px-4 py-2 border-b border-outline-variant/50">
+                    <p className="font-headline-md text-sm font-semibold text-on-surface truncate">
+                      {user?.name || "User"}
+                    </p>
+                    <p className="font-body-sm text-xs text-outline truncate">{user?.email}</p>
+                  </div>
+                  <button
+                    onClick={logout}
+                    className="w-full text-left px-4 py-2 text-sm text-error hover:bg-surface-variant/50 flex items-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">logout</span>
+                    Sign Out
+                  </button>
+                </div>
+              )}
             </div>
-            <h3
-              style={{
-                fontFamily: "var(--font-headline)",
-                fontSize: "16px",
-                fontWeight: "600",
-                color: "var(--color-on-surface)",
-                marginBottom: "8px",
-              }}
-            >
-              Real-Time Canvas
-            </h3>
-            <p style={{ fontSize: "13px", lineHeight: "20px", color: "var(--color-on-surface-variant)" }}>
-              HTML5 Canvas with freehand drawing, geometric shapes, sticky notes, and live WebSockets sync.
-            </p>
-          </div>
-
-          <div
-            style={{
-              background: "rgba(31, 31, 32, 0.7)",
-              border: "1px solid rgba(70, 69, 84, 0.5)",
-              borderRadius: "var(--radius-lg)",
-              padding: "24px",
-            }}
-          >
-            <div
-              style={{
-                width: "36px",
-                height: "36px",
-                borderRadius: "8px",
-                backgroundColor: "rgba(244, 63, 94, 0.15)",
-                color: "var(--color-soft-coral)",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                marginBottom: "16px",
-              }}
-            >
-              📌
-            </div>
-            <h3
-              style={{
-                fontFamily: "var(--font-headline)",
-                fontSize: "16px",
-                fontWeight: "600",
-                color: "var(--color-on-surface)",
-                marginBottom: "8px",
-              }}
-            >
-              Sticky Notes & Presence
-            </h3>
-            <p style={{ fontSize: "13px", lineHeight: "20px", color: "var(--color-on-surface-variant)" }}>
-              Add color-coded sticky notes, live multiplayer cursors with collaborator names and avatars.
-            </p>
-          </div>
-
-          <div
-            style={{
-              background: "rgba(31, 31, 32, 0.7)",
-              border: "1px solid rgba(70, 69, 84, 0.5)",
-              borderRadius: "var(--radius-lg)",
-              padding: "24px",
-            }}
-          >
-            <div
-              style={{
-                width: "36px",
-                height: "36px",
-                borderRadius: "8px",
-                backgroundColor: "rgba(78, 222, 163, 0.15)",
-                color: "var(--color-tertiary)",
-                display: "flex",
-                alignItems: "center",
-                justifyContent: "center",
-                marginBottom: "16px",
-              }}
-            >
-              🔒
-            </div>
-            <h3
-              style={{
-                fontFamily: "var(--font-headline)",
-                fontSize: "16px",
-                fontWeight: "600",
-                color: "var(--color-on-surface)",
-                marginBottom: "8px",
-              }}
-            >
-              Secure Persistence
-            </h3>
-            <p style={{ fontSize: "13px", lineHeight: "20px", color: "var(--color-on-surface-variant)" }}>
-              State automatically saved in MongoDB with room-level permissions (editor vs. view-only).
-            </p>
           </div>
         </div>
+      </header>
+
+      <div className="flex flex-1 px-lg py-lg gap-lg max-w-7xl w-full mx-auto">
+        <aside className="hidden lg:flex flex-col w-64 shrink-0 gap-lg">
+          <button
+            onClick={() => setIsModalOpen(true)}
+            className="flex items-center justify-center gap-md bg-primary-container text-on-primary-container font-headline-md font-semibold px-lg py-md rounded-xl shadow-lg hover:glow-primary active:scale-95 transition-all w-full cursor-pointer"
+          >
+            <span className="material-symbols-outlined text-[22px]" style={{ fontVariationSettings: "'FILL' 1" }}>
+              add_circle
+            </span>
+            <span>Create Whiteboard</span>
+          </button>
+
+          <div className="flex flex-col gap-sm">
+            <p className="font-label-md text-label-md text-outline uppercase tracking-widest px-md mb-xs">
+              Actions
+            </p>
+            <button
+              onClick={() => setIsModalOpen(true)}
+              className="flex items-center gap-md px-md py-sm rounded-xl text-on-surface-variant hover:bg-surface-variant/50 hover:text-on-surface transition-colors w-full text-left"
+            >
+              <span className="material-symbols-outlined text-primary text-[20px]">add_box</span>
+              <span className="font-body-md text-sm">New Canvas</span>
+            </button>
+            <button
+              onClick={loadBoards}
+              className="flex items-center gap-md px-md py-sm rounded-xl text-on-surface-variant hover:bg-surface-variant/50 hover:text-on-surface transition-colors w-full text-left"
+            >
+              <span className="material-symbols-outlined text-tertiary text-[20px]">refresh</span>
+              <span className="font-body-md text-sm">Refresh List</span>
+            </button>
+          </div>
+
+          <div className="flex flex-col gap-sm mt-auto">
+            <div className="glass-panel rounded-xl p-md flex flex-col gap-sm">
+              <div className="flex justify-between items-center">
+                <p className="font-label-md text-xs text-on-surface font-semibold">Total Whiteboards</p>
+                <span className="font-label-md text-xs bg-surface-container-high px-2 py-0.5 rounded-full text-primary">
+                  {boards.length}
+                </span>
+              </div>
+              <p className="font-label-sm text-label-sm text-outline">
+                All drawings saved automatically
+              </p>
+            </div>
+          </div>
+        </aside>
+
+        <main className="flex-1 flex flex-col gap-xl">
+          <section className="flex flex-col md:flex-row justify-between items-start md:items-end gap-md">
+            <div>
+              <h1 className="font-headline-xl text-headline-xl text-on-surface">
+                Welcome back, {user?.name ? user.name.split(" ")[0] : "Creator"}.
+              </h1>
+              <p className="font-body-lg text-body-lg text-on-surface-variant mt-1">
+                Open a whiteboard to draw, sketch shapes, or create a new canvas.
+              </p>
+            </div>
+            <button
+              onClick={() => setIsModalOpen(true)}
+              className="flex items-center gap-2 bg-primary-container text-on-primary-container px-4 py-2 rounded-xl text-sm font-semibold hover:glow-primary active:scale-95 transition-all shadow-md cursor-pointer"
+            >
+              <span className="material-symbols-outlined text-[18px]">add</span>
+              <span>New Whiteboard</span>
+            </button>
+          </section>
+
+          {error && (
+            <div className="p-md rounded-xl bg-error-container/20 border border-error/30 text-error flex items-center justify-between">
+              <span>{error}</span>
+              <button onClick={loadBoards} className="text-xs underline hover:text-white">
+                Try again
+              </button>
+            </div>
+          )}
+
+          <section className="flex flex-col gap-lg">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <h2 className="font-headline-lg text-headline-lg text-on-surface">My Whiteboards</h2>
+                <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-surface-container-high text-on-surface-variant border border-outline-variant/30">
+                  {filteredBoards.length} {filteredBoards.length === 1 ? "board" : "boards"}
+                </span>
+              </div>
+              <div className="flex gap-sm">
+                <button
+                  onClick={() => setViewMode("grid")}
+                  className={`p-2 rounded-lg transition-colors ${
+                    viewMode === "grid"
+                      ? "bg-surface-container text-primary"
+                      : "hover:bg-surface-container text-outline"
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-[20px]">grid_view</span>
+                </button>
+                <button
+                  onClick={() => setViewMode("list")}
+                  className={`p-2 rounded-lg transition-colors ${
+                    viewMode === "list"
+                      ? "bg-surface-container text-primary"
+                      : "hover:bg-surface-container text-outline"
+                  }`}
+                >
+                  <span className="material-symbols-outlined text-[20px]">list</span>
+                </button>
+              </div>
+            </div>
+
+            {loading ? (
+              <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-lg">
+                {[1, 2, 3].map((n) => (
+                  <div
+                    key={n}
+                    className="h-64 rounded-xl bg-surface-container/40 animate-pulse border border-outline-variant/30"
+                  />
+                ))}
+              </div>
+            ) : filteredBoards.length === 0 ? (
+              <div className="flex flex-col items-center justify-center p-12 border-2 border-dashed border-outline-variant/60 rounded-2xl text-center bg-surface-container/20">
+                <div className="w-16 h-16 rounded-2xl bg-primary-container/20 flex items-center justify-center mb-4 text-primary">
+                  <span className="material-symbols-outlined text-[32px]">draw</span>
+                </div>
+                <h3 className="font-headline-md text-lg text-on-surface font-semibold mb-2">
+                  {searchQuery ? "No whiteboards match your search" : "No whiteboards yet"}
+                </h3>
+                <p className="font-body-sm text-outline max-w-md mb-6">
+                  {searchQuery
+                    ? `We couldn't find any boards matching "${searchQuery}".`
+                    : "Create a whiteboard to start freehand drawing, sketching shapes, and adding text."}
+                </p>
+                <button
+                  onClick={() => setIsModalOpen(true)}
+                  className="flex items-center gap-2 bg-primary-container text-on-primary-container px-5 py-2.5 rounded-xl font-semibold hover:glow-primary active:scale-95 transition-all shadow-md cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[20px]">add</span>
+                  <span>Create First Whiteboard</span>
+                </button>
+              </div>
+            ) : (
+              <div
+                className={
+                  viewMode === "grid"
+                    ? "grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-lg"
+                    : "flex flex-col gap-md"
+                }
+              >
+                <div
+                  onClick={() => setIsModalOpen(true)}
+                  className="group flex flex-col items-center justify-center border-2 border-dashed border-outline-variant/80 rounded-xl p-8 hover:border-primary hover:bg-surface-container/40 transition-all cursor-pointer min-h-[220px]"
+                >
+                  <div className="w-14 h-14 rounded-full bg-surface-container flex items-center justify-center mb-3 group-hover:bg-primary/20 group-hover:scale-110 transition-all">
+                    <span className="material-symbols-outlined text-3xl text-outline group-hover:text-primary transition-colors">
+                      add
+                    </span>
+                  </div>
+                  <p className="font-headline-md text-sm font-semibold text-on-surface">
+                    Create New Whiteboard
+                  </p>
+                  <p className="font-body-sm text-xs text-outline mt-1">Start with a blank canvas</p>
+                </div>
+
+                {filteredBoards.map((board, idx) => {
+                  const gradientClass = gradients[idx % gradients.length];
+
+                  return (
+                    <div
+                      key={board._id}
+                      onClick={() => navigate(`/board/${board._id}`)}
+                      className="group board-card bg-surface-container rounded-xl overflow-hidden border border-outline-variant hover:border-primary transition-all shadow-md hover:shadow-xl cursor-pointer flex flex-col relative"
+                    >
+                      <div className={`relative h-44 bg-gradient-to-br ${gradientClass} overflow-hidden`}>
+                        <div className="absolute inset-0 bg-[radial-gradient(circle,#ffffff15_1px,transparent_1px)] bg-[size:16px_16px]"></div>
+                        <div className="absolute inset-0 bg-gradient-to-t from-black/85 via-black/30 to-transparent"></div>
+
+                        <div className="absolute top-3 left-3 bg-surface/80 backdrop-blur-md px-2.5 py-1 rounded-md border border-outline-variant/40 flex items-center gap-1.5">
+                          <span className="material-symbols-outlined text-[14px] text-tertiary">brush</span>
+                          <span className="text-xs font-semibold text-on-surface">
+                            {board.elements?.length || 0} {board.elements?.length === 1 ? "stroke" : "strokes"}
+                          </span>
+                        </div>
+
+                        <div className="preview-overlay absolute inset-0 bg-primary/20 backdrop-blur-xs opacity-0 flex items-center justify-center transition-opacity duration-300">
+                          <span className="bg-white text-black px-4 py-1.5 rounded-full font-semibold text-xs shadow-lg transform group-hover:scale-105 transition-transform">
+                            Open Whiteboard
+                          </span>
+                        </div>
+                      </div>
+
+                      <div className="p-4 flex flex-col gap-1.5 flex-1 justify-between">
+                        <div>
+                          <div className="flex items-start justify-between gap-2">
+                            <h3 className="font-headline-md text-base font-semibold text-on-surface truncate">
+                              {board.title}
+                            </h3>
+                            <div className="relative">
+                              <button
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  setActiveBoardMenu(activeBoardMenu === board._id ? null : board._id);
+                                }}
+                                className="p-1 rounded-md text-outline hover:text-on-surface hover:bg-surface-variant/50 transition-colors"
+                              >
+                                <span className="material-symbols-outlined text-[20px]">more_horiz</span>
+                              </button>
+
+                              {activeBoardMenu === board._id && (
+                                <div
+                                  className="absolute right-0 bottom-full mb-1 w-36 rounded-lg glass-panel border border-outline-variant shadow-xl py-1 z-30"
+                                  onClick={(e) => e.stopPropagation()}
+                                >
+                                  <button
+                                    onClick={(e) => handleDeleteBoard(e, board._id)}
+                                    className="w-full text-left px-3 py-1.5 text-xs text-error hover:bg-surface-variant/50 flex items-center gap-2"
+                                  >
+                                    <span className="material-symbols-outlined text-[16px]">delete</span>
+                                    Delete
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+
+                          {board.description && (
+                            <p className="font-body-sm text-xs text-outline line-clamp-1 mt-0.5">
+                              {board.description}
+                            </p>
+                          )}
+                        </div>
+
+                        <div className="flex items-center justify-between pt-2 border-t border-outline-variant/30 text-[11px] text-outline">
+                          <span>Updated {formatRelativeTime(board.updatedAt)}</span>
+                          <span className="text-primary font-medium">Draw &rarr;</span>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </main>
       </div>
+
+      {isModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-200">
+          <div
+            className="w-full max-w-md bg-surface-container-high border border-outline-variant rounded-2xl p-6 shadow-2xl relative animate-in zoom-in-95 duration-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between mb-4 pb-3 border-b border-outline-variant/40">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-primary-container/20 text-primary flex items-center justify-center">
+                  <span className="material-symbols-outlined text-[20px]">draw</span>
+                </div>
+                <h3 className="font-headline-md text-lg font-bold text-on-surface">
+                  Create Whiteboard
+                </h3>
+              </div>
+              <button
+                onClick={() => setIsModalOpen(false)}
+                className="p-1 rounded-lg text-outline hover:text-on-surface hover:bg-surface-variant/50 transition-colors"
+              >
+                <span className="material-symbols-outlined text-[20px]">close</span>
+              </button>
+            </div>
+
+            {createError && (
+              <div className="mb-4 p-3 rounded-lg bg-error-container/20 border border-error/30 text-error text-xs">
+                {createError}
+              </div>
+            )}
+
+            <form onSubmit={handleCreateBoard} className="flex flex-col gap-4">
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-on-surface-variant mb-1.5">
+                  Whiteboard Title *
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  placeholder="e.g. Brainstorming Canvas"
+                  value={boardTitle}
+                  onChange={(e) => setBoardTitle(e.target.value)}
+                  className="w-full bg-surface-container-lowest border border-outline-variant rounded-xl px-4 py-2.5 text-sm text-on-surface placeholder:text-outline/60 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-on-surface-variant mb-1.5">
+                  Description (Optional)
+                </label>
+                <textarea
+                  rows="2"
+                  placeholder="Brief note or purpose for this whiteboard..."
+                  value={boardDescription}
+                  onChange={(e) => setBoardDescription(e.target.value)}
+                  className="w-full bg-surface-container-lowest border border-outline-variant rounded-xl px-4 py-2 text-sm text-on-surface placeholder:text-outline/60 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all resize-none"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-3 mt-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setIsModalOpen(false)}
+                  disabled={isCreating}
+                  className="px-4 py-2 rounded-xl text-sm font-medium text-on-surface-variant hover:bg-surface-variant/50 transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isCreating}
+                  className="flex items-center gap-2 px-5 py-2 rounded-xl text-sm font-semibold bg-primary-container text-on-primary-container hover:glow-primary active:scale-95 transition-all shadow-md disabled:opacity-50 cursor-pointer"
+                >
+                  {isCreating ? (
+                    <>
+                      <span className="material-symbols-outlined animate-spin text-[18px]">
+                        progress_activity
+                      </span>
+                      <span>Creating...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="material-symbols-outlined text-[18px]">add</span>
+                      <span>Create &amp; Open Canvas</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 };

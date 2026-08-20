@@ -2,11 +2,6 @@ const bcrypt = require("bcryptjs");
 const jwt = require("jsonwebtoken");
 const User = require("../models/userModel");
 
-/**
- * Utility to generate signed JWT Token
- * @param {string} id - User ID
- * @returns {string} - JWT string
- */
 const generateToken = (id) => {
   return jwt.sign(
     { id },
@@ -17,16 +12,10 @@ const generateToken = (id) => {
   );
 };
 
-/**
- * @desc    Register a new user
- * @route   POST /api/users/register (or /register)
- * @access  Public
- */
 const registerUser = async (req, res) => {
   try {
     const { name, email, password, confirmPassword } = req.body;
 
-    // 1. Required fields check
     if (!name || !email || !password) {
       return res.status(400).json({
         success: false,
@@ -34,7 +23,6 @@ const registerUser = async (req, res) => {
       });
     }
 
-    // 2. Validate name length
     if (name.trim().length < 2) {
       return res.status(400).json({
         success: false,
@@ -42,7 +30,6 @@ const registerUser = async (req, res) => {
       });
     }
 
-    // 3. Password matching check (if confirmPassword provided)
     if (confirmPassword !== undefined && password !== confirmPassword) {
       return res.status(400).json({
         success: false,
@@ -50,7 +37,6 @@ const registerUser = async (req, res) => {
       });
     }
 
-    // 4. Validate password length
     if (password.length < 6) {
       return res.status(400).json({
         success: false,
@@ -58,7 +44,6 @@ const registerUser = async (req, res) => {
       });
     }
 
-    // 5. Normalize email format and verify uniqueness
     const normalizedEmail = email.toLowerCase().trim();
     const existingUser = await User.findOne({ email: normalizedEmail });
 
@@ -69,21 +54,17 @@ const registerUser = async (req, res) => {
       });
     }
 
-    // 6. Securely hash password
     const salt = await bcrypt.genSalt(10);
     const hashedPassword = await bcrypt.hash(password, salt);
 
-    // 7. Persist new user in MongoDB
     const newUser = await User.create({
       name: name.trim(),
       email: normalizedEmail,
       password: hashedPassword,
     });
 
-    // 8. Generate JWT Token
     const token = generateToken(newUser._id);
 
-    // 9. Send success response with token and user object
     return res.status(201).json({
       success: true,
       message: "Account created successfully! Welcome to Boardly.",
@@ -97,8 +78,6 @@ const registerUser = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error("Error in registerUser controller:", error);
-
     if (error.name === "ValidationError") {
       const messages = Object.values(error.errors).map((err) => err.message);
       return res.status(400).json({
@@ -109,22 +88,16 @@ const registerUser = async (req, res) => {
 
     return res.status(500).json({
       success: false,
-      message: "An unexpected server error occurred during registration. Please try again later.",
+      message: "An unexpected server error occurred during registration.",
       error: error.message,
     });
   }
 };
 
-/**
- * @desc    Authenticate user & get token (Login)
- * @route   POST /api/users/login (or /login)
- * @access  Public
- */
 const loginUser = async (req, res) => {
   try {
     const { email, password } = req.body;
 
-    // 1. Validate inputs
     if (!email || !password) {
       return res.status(400).json({
         success: false,
@@ -133,36 +106,31 @@ const loginUser = async (req, res) => {
     }
 
     const normalizedEmail = email.toLowerCase().trim();
-
-    // 2. Fetch user from DB with password field included
     const user = await User.findOne({ email: normalizedEmail }).select("+password");
 
     if (!user) {
       return res.status(401).json({
         success: false,
-        message: "Invalid email or password. Please verify your credentials.",
+        message: "Invalid email or password.",
       });
     }
 
-    // 3. Verify password
     const isMatch = await user.matchPassword(password);
     if (!isMatch) {
       return res.status(401).json({
         success: false,
-        message: "Invalid email or password. Please verify your credentials.",
+        message: "Invalid email or password.",
       });
     }
 
-    // 4. Update last login timestamp
     user.lastLoginAt = new Date();
     await user.save();
 
-    // 5. Generate JWT Token
     const token = generateToken(user._id);
 
     return res.status(200).json({
       success: true,
-      message: "Logged in successfully! Welcome back to Boardly.",
+      message: "Logged in successfully.",
       token,
       user: {
         id: user._id,
@@ -173,20 +141,14 @@ const loginUser = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error("Error in loginUser controller:", error);
     return res.status(500).json({
       success: false,
-      message: "An unexpected server error occurred during login. Please try again later.",
+      message: "An unexpected server error occurred during login.",
       error: error.message,
     });
   }
 };
 
-/**
- * @desc    Get current authenticated user profile
- * @route   GET /api/users/me (or /me)
- * @access  Private (JWT Protected)
- */
 const getMe = async (req, res) => {
   try {
     return res.status(200).json({
@@ -200,7 +162,6 @@ const getMe = async (req, res) => {
       },
     });
   } catch (error) {
-    console.error("Error in getMe controller:", error);
     return res.status(500).json({
       success: false,
       message: "Failed to retrieve user profile.",
