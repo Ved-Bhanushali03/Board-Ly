@@ -2,6 +2,7 @@ import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { fetchBoardDetails, saveBoardCanvas } from "../services/boardService";
+import ShareModal from "../components/ShareModal";
 
 const VIVID_COLORS = [
   { label: "White", value: "#ffffff" },
@@ -53,6 +54,8 @@ const Whiteboard = () => {
 
   const [textInput, setTextInput] = useState({ visible: false, x: 0, y: 0, text: "" });
   const textInputRef = useRef(null);
+
+  const [isShareModalOpen, setIsShareModalOpen] = useState(false);
 
   const resizeCanvas = useCallback(() => {
     const canvas = canvasRef.current;
@@ -574,39 +577,51 @@ const Whiteboard = () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-2 glass-panel px-3 py-2 rounded-2xl shadow-xl pointer-events-auto border border-outline-variant/60">
-          <button
-            disabled
-            className="p-1.5 rounded-xl opacity-35 text-on-surface-variant cursor-not-allowed"
-            title="Undo (Upcoming feature)"
-          >
-            <span className="material-symbols-outlined text-[20px]">undo</span>
-          </button>
-          <button
-            disabled
-            className="p-1.5 rounded-xl opacity-35 text-on-surface-variant cursor-not-allowed"
-            title="Redo (Upcoming feature)"
-          >
-            <span className="material-symbols-outlined text-[20px]">redo</span>
-          </button>
+        <div className="flex items-center gap-3 pointer-events-auto">
+          <div className="flex items-center gap-2 glass-panel px-3 py-2 rounded-2xl shadow-xl border border-outline-variant/60">
+            <button
+              disabled
+              className="p-1.5 rounded-xl opacity-35 text-on-surface-variant cursor-not-allowed"
+              title="Undo (Upcoming feature)"
+            >
+              <span className="material-symbols-outlined text-[20px]">undo</span>
+            </button>
+            <button
+              disabled
+              className="p-1.5 rounded-xl opacity-35 text-on-surface-variant cursor-not-allowed"
+              title="Redo (Upcoming feature)"
+            >
+              <span className="material-symbols-outlined text-[20px]">redo</span>
+            </button>
 
-          <div className="h-4 w-px bg-outline-variant/50"></div>
+            <div className="h-4 w-px bg-outline-variant/50"></div>
+
+            <button
+              onClick={handleClearCanvas}
+              className="p-1.5 rounded-xl hover:bg-surface-variant text-error hover:bg-error-container/20 transition-colors cursor-pointer"
+              title="Clear Canvas"
+            >
+              <span className="material-symbols-outlined text-[20px]">delete_sweep</span>
+            </button>
+
+            <button
+              disabled
+              className="flex items-center gap-1.5 bg-primary-container/40 text-on-primary-container/50 px-3 py-1.5 rounded-xl text-xs font-semibold cursor-not-allowed ml-1"
+              title="Export PNG (Upcoming feature)"
+            >
+              <span className="material-symbols-outlined text-[16px]">download</span>
+              <span>Export</span>
+            </button>
+          </div>
 
           <button
-            onClick={handleClearCanvas}
-            className="p-1.5 rounded-xl hover:bg-surface-variant text-error hover:bg-error-container/20 transition-colors cursor-pointer"
-            title="Clear Canvas"
+            onClick={() => setIsShareModalOpen(true)}
+            aria-label="Share whiteboard"
+            className="flex items-center gap-1.5 glass-panel px-3.5 py-2 rounded-2xl shadow-xl border border-outline-variant/60 bg-primary-container/90 text-on-primary-container text-xs font-semibold hover:glow-primary active:scale-95 transition-all cursor-pointer"
+            title="Share Whiteboard"
           >
-            <span className="material-symbols-outlined text-[20px]">delete_sweep</span>
-          </button>
-
-          <button
-            disabled
-            className="flex items-center gap-1.5 bg-primary-container/40 text-on-primary-container/50 px-3 py-1.5 rounded-xl text-xs font-semibold cursor-not-allowed ml-1"
-            title="Export PNG (Upcoming feature)"
-          >
-            <span className="material-symbols-outlined text-[16px]">download</span>
-            <span>Export</span>
+            <span className="material-symbols-outlined text-[18px]">share</span>
+            <span>Share</span>
           </button>
         </div>
       </header>
@@ -733,6 +748,12 @@ const Whiteboard = () => {
         onMouseUp={handleMouseUp}
         onMouseLeave={handleMouseUp}
         className={`absolute inset-0 w-full h-full block ${cursorClass}`}
+      />
+
+      <ShareModal
+        isOpen={isShareModalOpen}
+        onClose={() => setIsShareModalOpen(false)}
+        shareLink={`${window.location.origin}/board/${id}`}
       />
     </div>
   );
