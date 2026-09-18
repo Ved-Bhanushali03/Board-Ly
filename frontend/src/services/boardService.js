@@ -27,6 +27,15 @@ export const fetchBoardDetails = async (id) => {
   return response.data;
 };
 
+export const joinBoardByCode = async (roomCode) => {
+  const response = await axios.post(
+    `${API_URL}/api/boards/join`,
+    { roomCode },
+    getAuthHeaders()
+  );
+  return response.data;
+};
+
 export const saveBoardCanvas = async (id, data) => {
   const response = await axios.put(`${API_URL}/api/boards/${id}`, data, getAuthHeaders());
   return response.data;

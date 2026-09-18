@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { fetchBoardDetails, saveBoardCanvas } from "../services/boardService";
+import { fetchBoardDetails, saveBoardCanvas, joinBoardByCode } from "../services/boardService";
 
 const VIVID_COLORS = [
   { label: "White", value: "#ffffff" },
@@ -53,6 +53,9 @@ const Whiteboard = () => {
 
   const [textInput, setTextInput] = useState({ visible: false, x: 0, y: 0, text: "" });
   const textInputRef = useRef(null);
+
+  const [showInvitePanel, setShowInvitePanel] = useState(false);
+  const [copyStatus, setCopyStatus] = useState("idle");
 
   const resizeCanvas = useCallback(() => {
     const canvas = canvasRef.current;
@@ -179,14 +182,27 @@ const Whiteboard = () => {
   const loadBoard = async () => {
     try {
       setLoading(true);
-      const data = await fetchBoardDetails(id);
+
+      // A Mongo ObjectId in the URL means we're already a participant opening
+      // a board we've seen before. Anything else in that slot (a 6-character
+      // room code) means someone followed an invite link, so we route it
+      // through the join endpoint, which adds them as a member on the way in.
+      const isObjectId = /^[0-9a-fA-F]{24}$/.test(id);
+      const data = isObjectId ? await fetchBoardDetails(id) : await joinBoardByCode(id);
+
       if (data.success && data.board) {
         setBoard(data.board);
         setBoardTitle(data.board.title || "Untitled Board");
         setElements(data.board.elements || []);
+
+        // Normalize the URL to the canonical board id so autosave (and a
+        // page refresh) keep working off a real Mongo id, not the room code.
+        if (!isObjectId) {
+          navigate(`/board/${data.board._id}`, { replace: true });
+        }
       }
     } catch (err) {
-      alert("Failed to load whiteboard");
+      alert(err.response?.data?.message || "Failed to load whiteboard");
       navigate("/dashboard");
     } finally {
       setLoading(false);
@@ -570,6 +586,73 @@ const Whiteboard = () => {
                 <span className="material-symbols-outlined text-[14px]">check_circle</span>
                 Saved
               </span>
+            )}
+          </div>
+
+          <div className="h-4 w-px bg-outline-variant/50"></div>
+
+          <div className="relative">
+            <button
+              onClick={() => {
+                setShowInvitePanel((prev) => !prev);
+                setCopyStatus("idle");
+              }}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-secondary-container/60 text-on-secondary-container hover:bg-secondary-container transition-colors cursor-pointer"
+              title="Invite others to this whiteboard"
+            >
+              <span className="material-symbols-outlined text-[16px]">person_add</span>
+              <span>Invite</span>
+            </button>
+
+            {showInvitePanel && (
+              <div
+                className="absolute left-0 top-full mt-2 w-72 rounded-xl glass-panel border border-outline-variant shadow-2xl p-4 z-50 pointer-events-auto animate-in fade-in zoom-in-95 duration-150"
+                onMouseLeave={() => setShowInvitePanel(false)}
+              >
+                <p className="font-label-md text-[11px] uppercase tracking-widest text-outline mb-2">
+                  Room Code
+                </p>
+                <div className="flex items-center gap-2 mb-3">
+                  <span className="flex-1 font-mono text-lg tracking-[0.25em] text-center bg-surface-container-lowest border border-outline-variant rounded-lg py-1.5 text-on-surface">
+                    {board?.roomCode || "------"}
+                  </span>
+                  <button
+                    onClick={() => {
+                      navigator.clipboard.writeText(board?.roomCode || "");
+                      setCopyStatus("code");
+                      setTimeout(() => setCopyStatus("idle"), 1500);
+                    }}
+                    className="p-2 rounded-lg hover:bg-surface-variant text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer"
+                    title="Copy room code"
+                  >
+                    <span className="material-symbols-outlined text-[18px]">
+                      {copyStatus === "code" ? "check" : "content_copy"}
+                    </span>
+                  </button>
+                </div>
+
+                <p className="font-label-md text-[11px] uppercase tracking-widest text-outline mb-2">
+                  Invite Link
+                </p>
+                <button
+                  onClick={() => {
+                    const link = `${window.location.origin}/board/${board?.roomCode}`;
+                    navigator.clipboard.writeText(link);
+                    setCopyStatus("link");
+                    setTimeout(() => setCopyStatus("idle"), 1500);
+                  }}
+                  className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold bg-primary-container text-on-primary-container hover:glow-primary active:scale-95 transition-all cursor-pointer"
+                >
+                  <span className="material-symbols-outlined text-[16px]">
+                    {copyStatus === "link" ? "check" : "link"}
+                  </span>
+                  <span>{copyStatus === "link" ? "Link copied" : "Copy invite link"}</span>
+                </button>
+
+                <p className="font-body-sm text-[11px] text-outline mt-3 leading-relaxed">
+                  Anyone with this code or link can join and draw on this board.
+                </p>
+              </div>
             )}
           </div>
         </div>

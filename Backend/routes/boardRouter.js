@@ -3,6 +3,7 @@ const {
   createBoard,
   getUserBoards,
   getBoardById,
+  joinBoardByRoomCode,
   updateBoardCanvas,
   deleteBoard,
 } = require("../controllers/boardController");
@@ -14,6 +15,7 @@ router.use(protect);
 
 router.post("/", createBoard);
 router.get("/", getUserBoards);
+router.post("/join", joinBoardByRoomCode);
 router.get("/:id", getBoardById);
 router.put("/:id", updateBoardCanvas);
 router.delete("/:id", deleteBoard);
