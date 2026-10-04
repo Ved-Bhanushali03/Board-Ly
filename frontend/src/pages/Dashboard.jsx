@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { fetchUserBoards, createNewBoard, removeBoard } from "../services/boardService";
+import { fetchUserBoards, createNewBoard, removeBoard, joinBoardByCode } from "../services/boardService";
 
 const gradients = [
   "from-indigo-950/80 via-slate-900 to-indigo-900/40",
@@ -39,6 +39,11 @@ const Dashboard = () => {
   const [boardDescription, setBoardDescription] = useState("");
   const [isCreating, setIsCreating] = useState(false);
   const [createError, setCreateError] = useState("");
+
+  const [isJoinModalOpen, setIsJoinModalOpen] = useState(false);
+  const [joinCode, setJoinCode] = useState("");
+  const [isJoining, setIsJoining] = useState(false);
+  const [joinError, setJoinError] = useState("");
 
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [activeBoardMenu, setActiveBoardMenu] = useState(null);
@@ -87,6 +92,30 @@ const Dashboard = () => {
       setCreateError(err.response?.data?.message || "Failed to create whiteboard");
     } finally {
       setIsCreating(false);
+    }
+  };
+
+  const handleJoinBoard = async (e) => {
+    e.preventDefault();
+    if (!joinCode.trim()) {
+      setJoinError("Enter the room code you were given");
+      return;
+    }
+
+    try {
+      setIsJoining(true);
+      setJoinError("");
+      const response = await joinBoardByCode(joinCode.trim());
+
+      if (response.success && response.board) {
+        setJoinCode("");
+        setIsJoinModalOpen(false);
+        navigate(`/board/${response.board._id}`);
+      }
+    } catch (err) {
+      setJoinError(err.response?.data?.message || "Couldn't find a board with that code");
+    } finally {
+      setIsJoining(false);
     }
   };
 
@@ -227,6 +256,13 @@ const Dashboard = () => {
               <span className="font-body-md text-sm">New Canvas</span>
             </button>
             <button
+              onClick={() => setIsJoinModalOpen(true)}
+              className="flex items-center gap-md px-md py-sm rounded-xl text-on-surface-variant hover:bg-surface-variant/50 hover:text-on-surface transition-colors w-full text-left"
+            >
+              <span className="material-symbols-outlined text-secondary text-[20px]">group_add</span>
+              <span className="font-body-md text-sm">Join Whiteboard</span>
+            </button>
+            <button
               onClick={loadBoards}
               className="flex items-center gap-md px-md py-sm rounded-xl text-on-surface-variant hover:bg-surface-variant/50 hover:text-on-surface transition-colors w-full text-left"
             >
@@ -260,13 +296,22 @@ const Dashboard = () => {
                 Open a whiteboard to draw, sketch shapes, or create a new canvas.
               </p>
             </div>
-            <button
-              onClick={() => setIsModalOpen(true)}
-              className="flex items-center gap-2 bg-primary-container text-on-primary-container px-4 py-2 rounded-xl text-sm font-semibold hover:glow-primary active:scale-95 transition-all shadow-md cursor-pointer"
-            >
-              <span className="material-symbols-outlined text-[18px]">add</span>
-              <span>New Whiteboard</span>
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                onClick={() => setIsJoinModalOpen(true)}
+                className="lg:hidden flex items-center gap-2 bg-surface-container-high border border-outline-variant text-on-surface px-4 py-2 rounded-xl text-sm font-semibold hover:bg-surface-variant/50 active:scale-95 transition-all cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[18px]">group_add</span>
+                <span>Join</span>
+              </button>
+              <button
+                onClick={() => setIsModalOpen(true)}
+                className="flex items-center gap-2 bg-primary-container text-on-primary-container px-4 py-2 rounded-xl text-sm font-semibold hover:glow-primary active:scale-95 transition-all shadow-md cursor-pointer"
+              >
+                <span className="material-symbols-outlined text-[18px]">add</span>
+                <span>New Whiteboard</span>
+              </button>
+            </div>
           </section>
 
           {error && (
@@ -528,6 +573,98 @@ const Dashboard = () => {
                     <>
                       <span className="material-symbols-outlined text-[18px]">add</span>
                       <span>Create &amp; Open Canvas</span>
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {isJoinModalOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/75 backdrop-blur-sm animate-in fade-in duration-200">
+          <div
+            className="w-full max-w-md bg-surface-container-high border border-outline-variant rounded-2xl p-6 shadow-2xl relative animate-in zoom-in-95 duration-200"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between mb-4 pb-3 border-b border-outline-variant/40">
+              <div className="flex items-center gap-2.5">
+                <div className="w-8 h-8 rounded-lg bg-primary-container/20 text-primary flex items-center justify-center">
+                  <span className="material-symbols-outlined text-[20px]">group_add</span>
+                </div>
+                <h3 className="font-headline-md text-lg font-bold text-on-surface">
+                  Join a Whiteboard
+                </h3>
+              </div>
+              <button
+                onClick={() => {
+                  setIsJoinModalOpen(false);
+                  setJoinCode("");
+                  setJoinError("");
+                }}
+                className="p-1 rounded-lg text-outline hover:text-on-surface hover:bg-surface-variant/50 transition-colors"
+              >
+                <span className="material-symbols-outlined text-[20px]">close</span>
+              </button>
+            </div>
+
+            <p className="font-body-sm text-xs text-outline mb-4">
+              Ask the board owner for their 6-character room code, or paste the invite link they sent you.
+            </p>
+
+            {joinError && (
+              <div className="mb-4 p-3 rounded-lg bg-error-container/20 border border-error/30 text-error text-xs">
+                {joinError}
+              </div>
+            )}
+
+            <form onSubmit={handleJoinBoard} className="flex flex-col gap-4">
+              <div>
+                <label className="block text-xs font-semibold uppercase tracking-wider text-on-surface-variant mb-1.5">
+                  Room Code
+                </label>
+                <input
+                  type="text"
+                  required
+                  autoFocus
+                  placeholder="e.g. 4F9A2C"
+                  value={joinCode}
+                  onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
+                  maxLength={6}
+                  className="w-full bg-surface-container-lowest border border-outline-variant rounded-xl px-4 py-2.5 text-sm tracking-[0.3em] font-mono text-center text-on-surface placeholder:text-outline/60 placeholder:tracking-normal focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+                />
+              </div>
+
+              <div className="flex items-center justify-end gap-3 mt-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsJoinModalOpen(false);
+                    setJoinCode("");
+                    setJoinError("");
+                  }}
+                  disabled={isJoining}
+                  className="px-4 py-2 rounded-xl text-sm font-medium text-on-surface-variant hover:bg-surface-variant/50 transition-colors cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  disabled={isJoining}
+                  className="flex items-center gap-2 px-5 py-2 rounded-xl text-sm font-semibold bg-primary-container text-on-primary-container hover:glow-primary active:scale-95 transition-all shadow-md disabled:opacity-50 cursor-pointer"
+                >
+                  {isJoining ? (
+                    <>
+                      <span className="material-symbols-outlined animate-spin text-[18px]">
+                        progress_activity
+                      </span>
+                      <span>Joining...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span className="material-symbols-outlined text-[18px]">login</span>
+                      <span>Join Board</span>
                     </>
                   )}
                 </button>

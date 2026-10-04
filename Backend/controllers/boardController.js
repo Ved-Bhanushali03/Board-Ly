@@ -106,6 +106,58 @@ const getBoardById = async (req, res) => {
   }
 };
 
+
+const joinBoardByRoomCode = async (req, res) => {
+  try {
+    const { roomCode } = req.body;
+
+    if (!roomCode || !roomCode.trim()) {
+      return res.status(400).json({
+        success: false,
+        message: "Please enter a room code",
+      });
+    }
+
+    const board = await Board.findOne({ roomCode: roomCode.trim().toUpperCase() })
+      .populate("owner", "name email avatarColor")
+      .populate("members.user", "name email avatarColor");
+
+    if (!board) {
+      return res.status(404).json({
+        success: false,
+        message: "No board found for that room code. Double-check it and try again.",
+      });
+    }
+
+    const isOwner = board.owner._id.toString() === req.user._id.toString();
+    const alreadyMember = board.members.some(
+      (m) => m.user._id.toString() === req.user._id.toString()
+    );
+
+    if (!isOwner && !alreadyMember) {
+      board.members.push({
+        user: req.user._id,
+        role: "editor",
+        joinedAt: new Date(),
+      });
+      await board.save();
+      await board.populate("members.user", "name email avatarColor");
+    }
+
+    return res.status(200).json({
+      success: true,
+      message: isOwner || alreadyMember ? "Rejoined board" : "Joined board successfully",
+      board,
+    });
+  } catch (error) {
+    return res.status(500).json({
+      success: false,
+      message: "Failed to join board",
+      error: error.message,
+    });
+  }
+};
+
 const updateBoardCanvas = async (req, res) => {
   try {
     const { id } = req.params;
@@ -186,6 +238,7 @@ module.exports = {
   createBoard,
   getUserBoards,
   getBoardById,
+  joinBoardByRoomCode,
   updateBoardCanvas,
   deleteBoard,
 };
