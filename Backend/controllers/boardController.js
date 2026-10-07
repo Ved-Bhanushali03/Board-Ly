@@ -57,8 +57,14 @@ const createBoard = async (req, res) => {
 
 const getUserBoards = async (req, res) => {
   try {
-    const boards = await Board.find({ owner: req.user._id })
+    const boards = await Board.find({
+      $or: [
+        { owner: req.user._id },
+        { "members.user": req.user._id },
+      ],
+    })
       .populate("owner", "name email avatarColor")
+      .populate("members.user", "name email avatarColor")
       .sort({ updatedAt: -1 });
 
     return res.status(200).json({
@@ -78,19 +84,48 @@ const getUserBoards = async (req, res) => {
 const getBoardById = async (req, res) => {
   try {
     const { id } = req.params;
+    let cleanId = id ? id.trim() : "";
 
-    const query = id.match(/^[0-9a-fA-F]{24}$/)
-      ? { _id: id }
-      : { roomCode: id.toUpperCase() };
+    // Extract code or ID if full link was passed as parameter
+    if (cleanId.includes("/board/")) {
+      const match = cleanId.match(/\/board\/([a-zA-Z0-9]+)/i);
+      if (match) cleanId = match[1];
+    } else if (cleanId.includes("/")) {
+      const parts = cleanId.split("/").filter(Boolean);
+      cleanId = parts[parts.length - 1];
+    }
+
+    const query = cleanId.match(/^[0-9a-fA-F]{24}$/)
+      ? { _id: cleanId }
+      : { roomCode: cleanId.toUpperCase() };
 
     const board = await Board.findOne(query)
-      .populate("owner", "name email avatarColor");
+      .populate("owner", "name email avatarColor")
+      .populate("members.user", "name email avatarColor");
 
     if (!board) {
       return res.status(404).json({
         success: false,
         message: "Board not found",
       });
+    }
+
+    // If user is authenticated and not owner and not in members, add them
+    if (req.user) {
+      const isOwner = board.owner && board.owner._id.toString() === req.user._id.toString();
+      const alreadyMember = board.members && board.members.some(
+        (m) => m.user && (m.user._id ? m.user._id.toString() : m.user.toString()) === req.user._id.toString()
+      );
+
+      if (!isOwner && !alreadyMember) {
+        board.members.push({
+          user: req.user._id,
+          role: "editor",
+          joinedAt: new Date(),
+        });
+        await board.save();
+        await board.populate("members.user", "name email avatarColor");
+      }
     }
 
     return res.status(200).json({
@@ -106,32 +141,46 @@ const getBoardById = async (req, res) => {
   }
 };
 
-
 const joinBoardByRoomCode = async (req, res) => {
   try {
-    const { roomCode } = req.body;
+    let { roomCode } = req.body;
 
     if (!roomCode || !roomCode.trim()) {
       return res.status(400).json({
         success: false,
-        message: "Please enter a room code",
+        message: "Please enter a room code or whiteboard link",
       });
     }
 
-    const board = await Board.findOne({ roomCode: roomCode.trim().toUpperCase() })
+    let codeOrId = roomCode.trim();
+
+    // Extract code or ID if full link was provided (e.g., http://.../board/ABCD12 or /board/ABCD12)
+    if (codeOrId.includes("/board/")) {
+      const match = codeOrId.match(/\/board\/([a-zA-Z0-9]+)/i);
+      if (match) codeOrId = match[1];
+    } else if (codeOrId.includes("/")) {
+      const parts = codeOrId.split("/").filter(Boolean);
+      codeOrId = parts[parts.length - 1];
+    }
+
+    const query = codeOrId.match(/^[0-9a-fA-F]{24}$/)
+      ? { _id: codeOrId }
+      : { roomCode: codeOrId.toUpperCase() };
+
+    const board = await Board.findOne(query)
       .populate("owner", "name email avatarColor")
       .populate("members.user", "name email avatarColor");
 
     if (!board) {
       return res.status(404).json({
         success: false,
-        message: "No board found for that room code. Double-check it and try again.",
+        message: "No board found for that room code or link. Double-check it and try again.",
       });
     }
 
-    const isOwner = board.owner._id.toString() === req.user._id.toString();
-    const alreadyMember = board.members.some(
-      (m) => m.user._id.toString() === req.user._id.toString()
+    const isOwner = board.owner && board.owner._id.toString() === req.user._id.toString();
+    const alreadyMember = board.members && board.members.some(
+      (m) => m.user && (m.user._id ? m.user._id.toString() : m.user.toString()) === req.user._id.toString()
     );
 
     if (!isOwner && !alreadyMember) {
@@ -172,10 +221,15 @@ const updateBoardCanvas = async (req, res) => {
       });
     }
 
-    if (board.owner.toString() !== req.user._id.toString()) {
+    const isOwner = board.owner.toString() === req.user._id.toString();
+    const isMember = board.members.some(
+      (m) => m.user.toString() === req.user._id.toString()
+    );
+
+    if (!isOwner && !isMember) {
       return res.status(403).json({
         success: false,
-        message: "Only the board owner can edit this board",
+        message: "You are not authorized to edit this board",
       });
     }
 
@@ -212,23 +266,39 @@ const deleteBoard = async (req, res) => {
       });
     }
 
-    if (board.owner.toString() !== req.user._id.toString()) {
-      return res.status(403).json({
-        success: false,
-        message: "Only the board owner can delete this board",
+    const isOwner = board.owner.toString() === req.user._id.toString();
+
+    if (isOwner) {
+      await Board.findByIdAndDelete(id);
+      return res.status(200).json({
+        success: true,
+        message: "Board deleted successfully",
       });
     }
 
-    await Board.findByIdAndDelete(id);
+    // Non-owner member leaving / removing board from their list
+    const initialCount = board.members.length;
+    board.members = board.members.filter(
+      (m) => m.user.toString() !== req.user._id.toString()
+    );
+
+    if (board.members.length === initialCount) {
+      return res.status(403).json({
+        success: false,
+        message: "You are not authorized to remove this board",
+      });
+    }
+
+    await board.save();
 
     return res.status(200).json({
       success: true,
-      message: "Board deleted successfully",
+      message: "Removed board from your dashboard",
     });
   } catch (error) {
     return res.status(500).json({
       success: false,
-      message: "Failed to delete board",
+      message: "Failed to delete or leave board",
       error: error.message,
     });
   }

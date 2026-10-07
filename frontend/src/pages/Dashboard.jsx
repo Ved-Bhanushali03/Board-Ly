@@ -33,6 +33,7 @@ const Dashboard = () => {
   const [error, setError] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [viewMode, setViewMode] = useState("grid");
+  const [filterTab, setFilterTab] = useState("all"); // "all" | "owned" | "shared"
 
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [boardTitle, setBoardTitle] = useState("");
@@ -47,6 +48,14 @@ const Dashboard = () => {
 
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [activeBoardMenu, setActiveBoardMenu] = useState(null);
+
+  const currentUserId = user?.id || user?._id;
+
+  const isBoardOwner = (board) => {
+    if (!board || !currentUserId) return false;
+    const ownerId = board.owner?._id ? board.owner._id.toString() : board.owner?.toString();
+    return ownerId === currentUserId.toString();
+  };
 
   useEffect(() => {
     loadBoards();
@@ -98,7 +107,7 @@ const Dashboard = () => {
   const handleJoinBoard = async (e) => {
     e.preventDefault();
     if (!joinCode.trim()) {
-      setJoinError("Enter the room code you were given");
+      setJoinError("Please enter a room code or paste a whiteboard link");
       return;
     }
 
@@ -113,36 +122,58 @@ const Dashboard = () => {
         navigate(`/board/${response.board._id}`);
       }
     } catch (err) {
-      setJoinError(err.response?.data?.message || "Couldn't find a board with that code");
+      setJoinError(err.response?.data?.message || "Couldn't find a board with that code or link");
     } finally {
       setIsJoining(false);
     }
   };
 
-  const handleDeleteBoard = async (e, boardId) => {
+  const handleDeleteBoard = async (e, board) => {
     e.stopPropagation();
     setActiveBoardMenu(null);
-    if (!window.confirm("Are you sure you want to delete this whiteboard?")) return;
+    const isOwner = isBoardOwner(board);
+    const confirmMessage = isOwner
+      ? "Are you sure you want to delete this whiteboard?"
+      : "Are you sure you want to remove this shared whiteboard from your dashboard?";
+
+    if (!window.confirm(confirmMessage)) return;
 
     try {
-      const response = await removeBoard(boardId);
+      const response = await removeBoard(board._id);
       if (response.success) {
-        setBoards((prev) => prev.filter((b) => b._id !== boardId));
+        setBoards((prev) => prev.filter((b) => b._id !== board._id));
       }
     } catch (err) {
-      alert(err.response?.data?.message || "Could not delete whiteboard");
+      alert(err.response?.data?.message || "Could not delete or remove whiteboard");
     }
   };
 
+  const ownedBoardsCount = useMemo(() => {
+    return boards.filter((b) => isBoardOwner(b)).length;
+  }, [boards, currentUserId]);
+
+  const sharedBoardsCount = useMemo(() => {
+    return boards.filter((b) => !isBoardOwner(b)).length;
+  }, [boards, currentUserId]);
+
   const filteredBoards = useMemo(() => {
-    if (!searchQuery.trim()) return boards;
+    let list = boards;
+    if (filterTab === "owned") {
+      list = list.filter((b) => isBoardOwner(b));
+    } else if (filterTab === "shared") {
+      list = list.filter((b) => !isBoardOwner(b));
+    }
+
+    if (!searchQuery.trim()) return list;
     const query = searchQuery.toLowerCase().trim();
-    return boards.filter(
+    return list.filter(
       (b) =>
         b.title.toLowerCase().includes(query) ||
-        (b.description && b.description.toLowerCase().includes(query))
+        (b.description && b.description.toLowerCase().includes(query)) ||
+        (b.roomCode && b.roomCode.toLowerCase().includes(query)) ||
+        (b.owner?.name && b.owner.name.toLowerCase().includes(query))
     );
-  }, [boards, searchQuery]);
+  }, [boards, filterTab, searchQuery, currentUserId]);
 
   const userInitials = useMemo(() => {
     if (!user?.name) return "U";
@@ -183,9 +214,9 @@ const Dashboard = () => {
             <input
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search your whiteboards..."
+              placeholder="Search boards, codes, creators..."
               type="text"
-              className="bg-surface-container-high border border-outline-variant/60 rounded-full pl-10 pr-lg py-1.5 font-body-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-primary focus:border-primary w-64 transition-all"
+              className="bg-surface-container-high border border-outline-variant/60 rounded-full pl-10 pr-lg py-1.5 font-body-sm text-on-surface focus:outline-none focus:ring-1 focus:ring-primary focus:border-primary w-72 transition-all"
             />
             {searchQuery && (
               <button
@@ -250,21 +281,21 @@ const Dashboard = () => {
             </p>
             <button
               onClick={() => setIsModalOpen(true)}
-              className="flex items-center gap-md px-md py-sm rounded-xl text-on-surface-variant hover:bg-surface-variant/50 hover:text-on-surface transition-colors w-full text-left"
+              className="flex items-center gap-md px-md py-sm rounded-xl text-on-surface-variant hover:bg-surface-variant/50 hover:text-on-surface transition-colors w-full text-left cursor-pointer"
             >
               <span className="material-symbols-outlined text-primary text-[20px]">add_box</span>
               <span className="font-body-md text-sm">New Canvas</span>
             </button>
             <button
               onClick={() => setIsJoinModalOpen(true)}
-              className="flex items-center gap-md px-md py-sm rounded-xl text-on-surface-variant hover:bg-surface-variant/50 hover:text-on-surface transition-colors w-full text-left"
+              className="flex items-center gap-md px-md py-sm rounded-xl text-on-surface-variant hover:bg-surface-variant/50 hover:text-on-surface transition-colors w-full text-left cursor-pointer"
             >
               <span className="material-symbols-outlined text-secondary text-[20px]">group_add</span>
               <span className="font-body-md text-sm">Join Whiteboard</span>
             </button>
             <button
               onClick={loadBoards}
-              className="flex items-center gap-md px-md py-sm rounded-xl text-on-surface-variant hover:bg-surface-variant/50 hover:text-on-surface transition-colors w-full text-left"
+              className="flex items-center gap-md px-md py-sm rounded-xl text-on-surface-variant hover:bg-surface-variant/50 hover:text-on-surface transition-colors w-full text-left cursor-pointer"
             >
               <span className="material-symbols-outlined text-tertiary text-[20px]">refresh</span>
               <span className="font-body-md text-sm">Refresh List</span>
@@ -279,9 +310,10 @@ const Dashboard = () => {
                   {boards.length}
                 </span>
               </div>
-              <p className="font-label-sm text-label-sm text-outline">
-                All drawings saved automatically
-              </p>
+              <div className="flex justify-between items-center text-[11px] text-outline pt-1 border-t border-outline-variant/30">
+                <span>Created: {ownedBoardsCount}</span>
+                <span>Shared: {sharedBoardsCount}</span>
+              </div>
             </div>
           </div>
         </aside>
@@ -293,16 +325,16 @@ const Dashboard = () => {
                 Welcome back, {user?.name ? user.name.split(" ")[0] : "Creator"}.
               </h1>
               <p className="font-body-lg text-body-lg text-on-surface-variant mt-1">
-                Open a whiteboard to draw, sketch shapes, or create a new canvas.
+                Open a whiteboard to draw, sketch shapes, or collaborate with others.
               </p>
             </div>
             <div className="flex items-center gap-2">
               <button
                 onClick={() => setIsJoinModalOpen(true)}
-                className="lg:hidden flex items-center gap-2 bg-surface-container-high border border-outline-variant text-on-surface px-4 py-2 rounded-xl text-sm font-semibold hover:bg-surface-variant/50 active:scale-95 transition-all cursor-pointer"
+                className="flex items-center gap-2 bg-surface-container-high border border-outline-variant text-on-surface px-4 py-2 rounded-xl text-sm font-semibold hover:bg-surface-variant/50 active:scale-95 transition-all cursor-pointer"
               >
                 <span className="material-symbols-outlined text-[18px]">group_add</span>
-                <span>Join</span>
+                <span>Join Board</span>
               </button>
               <button
                 onClick={() => setIsModalOpen(true)}
@@ -324,31 +356,60 @@ const Dashboard = () => {
           )}
 
           <section className="flex flex-col gap-lg">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <h2 className="font-headline-lg text-headline-lg text-on-surface">My Whiteboards</h2>
-                <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-surface-container-high text-on-surface-variant border border-outline-variant/30">
-                  {filteredBoards.length} {filteredBoards.length === 1 ? "board" : "boards"}
-                </span>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <button
+                  onClick={() => setFilterTab("all")}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                    filterTab === "all"
+                      ? "bg-primary-container text-on-primary-container shadow-sm"
+                      : "bg-surface-container text-on-surface-variant hover:bg-surface-variant/50"
+                  }`}
+                >
+                  All ({boards.length})
+                </button>
+                <button
+                  onClick={() => setFilterTab("owned")}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                    filterTab === "owned"
+                      ? "bg-primary-container text-on-primary-container shadow-sm"
+                      : "bg-surface-container text-on-surface-variant hover:bg-surface-variant/50"
+                  }`}
+                >
+                  Created by Me ({ownedBoardsCount})
+                </button>
+                <button
+                  onClick={() => setFilterTab("shared")}
+                  className={`px-3.5 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                    filterTab === "shared"
+                      ? "bg-primary-container text-on-primary-container shadow-sm"
+                      : "bg-surface-container text-on-surface-variant hover:bg-surface-variant/50"
+                  }`}
+                >
+                  Shared with Me ({sharedBoardsCount})
+                </button>
               </div>
-              <div className="flex gap-sm">
+
+              <div className="flex items-center gap-sm self-end sm:self-auto">
                 <button
                   onClick={() => setViewMode("grid")}
-                  className={`p-2 rounded-lg transition-colors ${
+                  className={`p-2 rounded-lg transition-colors cursor-pointer ${
                     viewMode === "grid"
                       ? "bg-surface-container text-primary"
                       : "hover:bg-surface-container text-outline"
                   }`}
+                  title="Grid View"
                 >
                   <span className="material-symbols-outlined text-[20px]">grid_view</span>
                 </button>
                 <button
                   onClick={() => setViewMode("list")}
-                  className={`p-2 rounded-lg transition-colors ${
+                  className={`p-2 rounded-lg transition-colors cursor-pointer ${
                     viewMode === "list"
                       ? "bg-surface-container text-primary"
                       : "hover:bg-surface-container text-outline"
                   }`}
+                  title="List View"
                 >
                   <span className="material-symbols-outlined text-[20px]">list</span>
                 </button>
@@ -367,23 +428,42 @@ const Dashboard = () => {
             ) : filteredBoards.length === 0 ? (
               <div className="flex flex-col items-center justify-center p-12 border-2 border-dashed border-outline-variant/60 rounded-2xl text-center bg-surface-container/20">
                 <div className="w-16 h-16 rounded-2xl bg-primary-container/20 flex items-center justify-center mb-4 text-primary">
-                  <span className="material-symbols-outlined text-[32px]">draw</span>
+                  <span className="material-symbols-outlined text-[32px]">
+                    {filterTab === "shared" ? "group" : "draw"}
+                  </span>
                 </div>
                 <h3 className="font-headline-md text-lg text-on-surface font-semibold mb-2">
-                  {searchQuery ? "No whiteboards match your search" : "No whiteboards yet"}
+                  {searchQuery
+                    ? "No whiteboards match your search"
+                    : filterTab === "shared"
+                    ? "No shared whiteboards yet"
+                    : filterTab === "owned"
+                    ? "You haven't created any whiteboards yet"
+                    : "No whiteboards yet"}
                 </h3>
                 <p className="font-body-sm text-outline max-w-md mb-6">
                   {searchQuery
                     ? `We couldn't find any boards matching "${searchQuery}".`
+                    : filterTab === "shared"
+                    ? "When someone shares a whiteboard link or room code with you, it will show up here after you join."
                     : "Create a whiteboard to start freehand drawing, sketching shapes, and adding text."}
                 </p>
-                <button
-                  onClick={() => setIsModalOpen(true)}
-                  className="flex items-center gap-2 bg-primary-container text-on-primary-container px-5 py-2.5 rounded-xl font-semibold hover:glow-primary active:scale-95 transition-all shadow-md cursor-pointer"
-                >
-                  <span className="material-symbols-outlined text-[20px]">add</span>
-                  <span>Create First Whiteboard</span>
-                </button>
+                <div className="flex items-center gap-3">
+                  <button
+                    onClick={() => setIsJoinModalOpen(true)}
+                    className="flex items-center gap-2 bg-surface-container-high border border-outline-variant text-on-surface px-4 py-2.5 rounded-xl font-semibold hover:bg-surface-variant/50 active:scale-95 transition-all cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[20px]">group_add</span>
+                    <span>Join with Code/Link</span>
+                  </button>
+                  <button
+                    onClick={() => setIsModalOpen(true)}
+                    className="flex items-center gap-2 bg-primary-container text-on-primary-container px-5 py-2.5 rounded-xl font-semibold hover:glow-primary active:scale-95 transition-all shadow-md cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[20px]">add</span>
+                    <span>Create Whiteboard</span>
+                  </button>
+                </div>
               </div>
             ) : (
               <div
@@ -410,6 +490,7 @@ const Dashboard = () => {
 
                 {filteredBoards.map((board, idx) => {
                   const gradientClass = gradients[idx % gradients.length];
+                  const isOwner = isBoardOwner(board);
 
                   return (
                     <div
@@ -426,6 +507,20 @@ const Dashboard = () => {
                           <span className="text-xs font-semibold text-on-surface">
                             {board.elements?.length || 0} {board.elements?.length === 1 ? "stroke" : "strokes"}
                           </span>
+                        </div>
+
+                        <div className="absolute top-3 right-3 flex items-center gap-1.5">
+                          {isOwner ? (
+                            <span className="bg-primary/20 text-primary border border-primary/40 backdrop-blur-md px-2.5 py-0.5 rounded-full text-[11px] font-semibold flex items-center gap-1">
+                              <span className="material-symbols-outlined text-[12px]">person</span>
+                              Owner
+                            </span>
+                          ) : (
+                            <span className="bg-secondary/20 text-secondary border border-secondary/40 backdrop-blur-md px-2.5 py-0.5 rounded-full text-[11px] font-semibold flex items-center gap-1">
+                              <span className="material-symbols-outlined text-[12px]">group</span>
+                              Shared
+                            </span>
+                          )}
                         </div>
 
                         <div className="preview-overlay absolute inset-0 bg-primary/20 backdrop-blur-xs opacity-0 flex items-center justify-center transition-opacity duration-300">
@@ -454,23 +549,34 @@ const Dashboard = () => {
 
                               {activeBoardMenu === board._id && (
                                 <div
-                                  className="absolute right-0 bottom-full mb-1 w-36 rounded-lg glass-panel border border-outline-variant shadow-xl py-1 z-30"
+                                  className="absolute right-0 bottom-full mb-1 w-44 rounded-lg glass-panel border border-outline-variant shadow-xl py-1 z-30"
                                   onClick={(e) => e.stopPropagation()}
                                 >
                                   <button
-                                    onClick={(e) => handleDeleteBoard(e, board._id)}
+                                    onClick={(e) => handleDeleteBoard(e, board)}
                                     className="w-full text-left px-3 py-1.5 text-xs text-error hover:bg-surface-variant/50 flex items-center gap-2"
                                   >
-                                    <span className="material-symbols-outlined text-[16px]">delete</span>
-                                    Delete
+                                    <span className="material-symbols-outlined text-[16px]">
+                                      {isOwner ? "delete" : "logout"}
+                                    </span>
+                                    {isOwner ? "Delete Board" : "Remove from List"}
                                   </button>
                                 </div>
                               )}
                             </div>
                           </div>
 
+                          <div className="flex items-center gap-1.5 text-[11px] text-outline mt-0.5">
+                            <span className="font-mono bg-surface-container-highest px-1.5 py-0.5 rounded text-[10px] text-on-surface-variant">
+                              {board.roomCode}
+                            </span>
+                            {!isOwner && board.owner?.name && (
+                              <span className="truncate">By {board.owner.name}</span>
+                            )}
+                          </div>
+
                           {board.description && (
-                            <p className="font-body-sm text-xs text-outline line-clamp-1 mt-0.5">
+                            <p className="font-body-sm text-xs text-outline line-clamp-1 mt-1">
                               {board.description}
                             </p>
                           )}
@@ -507,7 +613,7 @@ const Dashboard = () => {
               </div>
               <button
                 onClick={() => setIsModalOpen(false)}
-                className="p-1 rounded-lg text-outline hover:text-on-surface hover:bg-surface-variant/50 transition-colors"
+                className="p-1 rounded-lg text-outline hover:text-on-surface hover:bg-surface-variant/50 transition-colors cursor-pointer"
               >
                 <span className="material-symbols-outlined text-[20px]">close</span>
               </button>
@@ -603,14 +709,14 @@ const Dashboard = () => {
                   setJoinCode("");
                   setJoinError("");
                 }}
-                className="p-1 rounded-lg text-outline hover:text-on-surface hover:bg-surface-variant/50 transition-colors"
+                className="p-1 rounded-lg text-outline hover:text-on-surface hover:bg-surface-variant/50 transition-colors cursor-pointer"
               >
                 <span className="material-symbols-outlined text-[20px]">close</span>
               </button>
             </div>
 
             <p className="font-body-sm text-xs text-outline mb-4">
-              Ask the board owner for their 6-character room code, or paste the invite link they sent you.
+              Enter the 6-character room code, or paste the entire whiteboard invite link.
             </p>
 
             {joinError && (
@@ -622,17 +728,16 @@ const Dashboard = () => {
             <form onSubmit={handleJoinBoard} className="flex flex-col gap-4">
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wider text-on-surface-variant mb-1.5">
-                  Room Code
+                  Room Code or Whiteboard Link
                 </label>
                 <input
                   type="text"
                   required
                   autoFocus
-                  placeholder="e.g. 4F9A2C"
+                  placeholder="e.g. 4F9A2C or https://.../board/4F9A2C"
                   value={joinCode}
-                  onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                  maxLength={6}
-                  className="w-full bg-surface-container-lowest border border-outline-variant rounded-xl px-4 py-2.5 text-sm tracking-[0.3em] font-mono text-center text-on-surface placeholder:text-outline/60 placeholder:tracking-normal focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+                  onChange={(e) => setJoinCode(e.target.value)}
+                  className="w-full bg-surface-container-lowest border border-outline-variant rounded-xl px-4 py-2.5 text-sm text-on-surface placeholder:text-outline/60 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all font-mono"
                 />
               </div>
 
