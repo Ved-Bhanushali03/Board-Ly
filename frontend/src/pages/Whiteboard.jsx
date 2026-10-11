@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
 import { useParams, useNavigate } from "react-router-dom";
+import { io } from "socket.io-client";
 import { useAuth } from "../context/AuthContext";
 import { fetchBoardDetails, saveBoardCanvas, joinBoardByCode } from "../services/boardService";
 
@@ -26,10 +27,13 @@ const GRID_SIZE = 28;
 const Whiteboard = () => {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { user } = useAuth();
+  const { token } = useAuth();
 
   const canvasRef = useRef(null);
   const saveTimeoutRef = useRef(null);
+  const socketRef = useRef(null);
+  const lastCursorEmitRef = useRef(0);
+  const lastDrawingEmitRef = useRef(0);
 
   const [board, setBoard] = useState(null);
   const [boardTitle, setBoardTitle] = useState("Untitled Board");
@@ -56,6 +60,9 @@ const Whiteboard = () => {
 
   const [showInvitePanel, setShowInvitePanel] = useState(false);
   const [copyStatus, setCopyStatus] = useState("idle");
+  const [remoteCursors, setRemoteCursors] = useState({});
+  const [remoteDrawings, setRemoteDrawings] = useState({});
+  const boardId = board?._id;
 
   const resizeCanvas = useCallback(() => {
     const canvas = canvasRef.current;
@@ -179,6 +186,63 @@ const Whiteboard = () => {
     loadBoard();
   }, [id]);
 
+  useEffect(() => {
+    if (loading || !boardId || !token) return undefined;
+
+    const socket = io("http://localhost:9090", { auth: { token } });
+    socketRef.current = socket;
+    socket.on("connect", () => {
+      setRemoteCursors({});
+      socket.emit("board:join", boardId);
+    });
+    socket.on("cursor:move", (cursor) => {
+      if (cursor.socketId === socket.id) return;
+      setRemoteCursors((cursors) => ({ ...cursors, [cursor.socketId]: cursor }));
+    });
+    socket.on("drawing:preview", (drawing) => {
+      if (drawing.socketId === socket.id) return;
+      setRemoteDrawings((drawings) => ({ ...drawings, [drawing.socketId]: drawing.element }));
+    });
+    socket.on("drawing:finish", ({ socketId, element }) => {
+      setRemoteDrawings((drawings) => {
+        const nextDrawings = { ...drawings };
+        delete nextDrawings[socketId];
+        return nextDrawings;
+      });
+      if (element) {
+        setElements((current) => current.some((item) => item.id === element.id)
+          ? current
+          : [...current, element]);
+      }
+    });
+    socket.on("drawing:cancel", (socketId) => {
+      setRemoteDrawings((drawings) => {
+        const nextDrawings = { ...drawings };
+        delete nextDrawings[socketId];
+        return nextDrawings;
+      });
+    });
+    socket.on("cursor:leave", (socketId) => {
+      setRemoteCursors((cursors) => {
+        const nextCursors = { ...cursors };
+        delete nextCursors[socketId];
+        return nextCursors;
+      });
+    });
+    socket.on("board:updated", (update) => {
+      setElements(update.elements || []);
+      if (update.title) setBoardTitle(update.title);
+      setSaveStatus("saved");
+    });
+
+    return () => {
+      socket.disconnect();
+      socketRef.current = null;
+      setRemoteCursors({});
+      setRemoteDrawings({});
+    };
+  }, [boardId, loading, token]);
+
   const loadBoard = async () => {
     try {
       setLoading(true);
@@ -212,19 +276,19 @@ const Whiteboard = () => {
   useEffect(() => {
     if (!loading) {
       resizeCanvas();
-      renderCanvas(elements, currentElement, pan, zoom);
+      renderCanvas([...elements, ...Object.values(remoteDrawings)], currentElement, pan, zoom);
     }
-  }, [loading, resizeCanvas, renderCanvas, elements, currentElement, pan, zoom]);
+  }, [loading, resizeCanvas, renderCanvas, elements, remoteDrawings, currentElement, pan, zoom]);
 
   useEffect(() => {
     const handleResize = () => {
       resizeCanvas();
-      renderCanvas(elements, currentElement, pan, zoom);
+      renderCanvas([...elements, ...Object.values(remoteDrawings)], currentElement, pan, zoom);
     };
 
     window.addEventListener("resize", handleResize);
     return () => window.removeEventListener("resize", handleResize);
-  }, [resizeCanvas, renderCanvas, elements, currentElement, pan, zoom]);
+  }, [resizeCanvas, renderCanvas, elements, remoteDrawings, currentElement, pan, zoom]);
 
   const triggerAutoSave = useCallback(
     (newElements, updatedTitle) => {
@@ -380,6 +444,7 @@ const Whiteboard = () => {
       };
       setCurrentElement(newEl);
       renderCanvas(elements, newEl, pan, zoom);
+      socketRef.current?.emit("drawing:preview", newEl);
     } else if (["rectangle", "circle", "line", "arrow"].includes(activeTool)) {
       const newEl = {
         id: Date.now().toString(),
@@ -395,10 +460,16 @@ const Whiteboard = () => {
       };
       setCurrentElement(newEl);
       renderCanvas(elements, newEl, pan, zoom);
+      socketRef.current?.emit("drawing:preview", newEl);
     }
   };
 
   const handleMouseMove = (e) => {
+    if (socketRef.current?.connected && e.timeStamp - lastCursorEmitRef.current >= 33) {
+      lastCursorEmitRef.current = e.timeStamp;
+      socketRef.current.emit("cursor:move", screenToWorld(e.clientX, e.clientY));
+    }
+
     if (isPanning) {
       setPan({
         x: e.clientX - panStart.x,
@@ -424,6 +495,10 @@ const Whiteboard = () => {
       };
       setCurrentElement(updatedEl);
       renderCanvas(elements, updatedEl, pan, zoom);
+      if (e.timeStamp - lastDrawingEmitRef.current >= 33) {
+        lastDrawingEmitRef.current = e.timeStamp;
+        socketRef.current?.emit("drawing:preview", updatedEl);
+      }
     } else if (["rectangle", "circle", "line", "arrow"].includes(activeTool)) {
       const width = x - currentElement.startX;
       const height = y - currentElement.startY;
@@ -436,6 +511,10 @@ const Whiteboard = () => {
       };
       setCurrentElement(updatedEl);
       renderCanvas(elements, updatedEl, pan, zoom);
+      if (e.timeStamp - lastDrawingEmitRef.current >= 33) {
+        lastDrawingEmitRef.current = e.timeStamp;
+        socketRef.current?.emit("drawing:preview", updatedEl);
+      }
     }
   };
 
@@ -451,20 +530,29 @@ const Whiteboard = () => {
     if (activeTool === "eraser") return;
 
     if (currentElement) {
+      let shouldCommit = false;
       if (
         currentElement.type === "pen" &&
         currentElement.points &&
         currentElement.points.length > 0
       ) {
         commitElements([...elements, currentElement]);
+        shouldCommit = true;
       } else if (
         ["rectangle", "circle", "line", "arrow"].includes(currentElement.type) &&
         (Math.abs(currentElement.width) > 2 || Math.abs(currentElement.height) > 2)
       ) {
         commitElements([...elements, currentElement]);
+        shouldCommit = true;
       }
+      socketRef.current?.emit(shouldCommit ? "drawing:finish" : "drawing:cancel", currentElement);
       setCurrentElement(null);
     }
+  };
+
+  const handleCanvasLeave = () => {
+    handleMouseUp();
+    socketRef.current?.emit("cursor:leave");
   };
 
   const eraseAtPoint = (x, y) => {
@@ -809,12 +897,40 @@ const Whiteboard = () => {
         />
       )}
 
+      {Object.values(remoteCursors).map((cursor) => {
+        const position = worldToScreen(cursor.x, cursor.y);
+        return (
+          <div
+            key={cursor.socketId}
+            className="absolute z-30 pointer-events-none"
+            style={{ left: position.x, top: position.y }}
+            aria-label={`${cursor.name}'s cursor`}
+          >
+            <svg
+              className="absolute left-0 top-0 drop-shadow-md"
+              width="20"
+              height="24"
+              viewBox="0 0 20 24"
+              aria-hidden="true"
+            >
+              <path d="M2 1v18l5-4 4 7 3-2-4-7 7-1L2 1Z" fill={cursor.color} stroke="#111" strokeWidth="1.5" />
+            </svg>
+            <span
+              className="absolute left-[14px] top-[17px] max-w-[180px] truncate rounded px-2 py-1 text-[11px] font-semibold leading-none text-white shadow-md"
+              style={{ backgroundColor: cursor.color }}
+            >
+              {cursor.name}
+            </span>
+          </div>
+        );
+      })}
+
       <canvas
         ref={canvasRef}
         onMouseDown={handleMouseDown}
         onMouseMove={handleMouseMove}
         onMouseUp={handleMouseUp}
-        onMouseLeave={handleMouseUp}
+        onMouseLeave={handleCanvasLeave}
         className={`absolute inset-0 w-full h-full block ${cursorClass}`}
       />
     </div>
