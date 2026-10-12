@@ -1,8 +1,15 @@
 import React, { useState, useEffect, useRef, useCallback } from "react";
-import { useParams, useNavigate } from "react-router-dom";
+import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { io } from "socket.io-client";
 import { useAuth } from "../context/AuthContext";
-import { fetchBoardDetails, saveBoardCanvas, joinBoardByCode } from "../services/boardService";
+import {
+  createBoardInvite,
+  fetchBoardDetails,
+  joinBoardByInvite,
+  removeBoardMember,
+  saveBoardCanvas,
+  updateBoardMemberRole,
+} from "../services/boardService";
 
 const VIVID_COLORS = [
   { label: "White", value: "#ffffff" },
@@ -27,14 +34,17 @@ const GRID_SIZE = 28;
 const Whiteboard = () => {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { token } = useAuth();
+  const location = useLocation();
+  const { token, user } = useAuth();
 
   const canvasRef = useRef(null);
   const saveTimeoutRef = useRef(null);
+  const copyStatusTimeoutRef = useRef(null);
   const socketRef = useRef(null);
   const lastCursorEmitRef = useRef(0);
   const lastDrawingEmitRef = useRef(0);
 
+  const inviteToken = location.hash.slice(1);
   const [board, setBoard] = useState(null);
   const [boardTitle, setBoardTitle] = useState("Untitled Board");
   const [isEditingTitle, setIsEditingTitle] = useState(false);
@@ -60,9 +70,27 @@ const Whiteboard = () => {
 
   const [showInvitePanel, setShowInvitePanel] = useState(false);
   const [copyStatus, setCopyStatus] = useState("idle");
+  const [inviteRole, setInviteRole] = useState("editor");
+  const [inviteExpiration, setInviteExpiration] = useState(7);
+  const [inviteUrl, setInviteUrl] = useState("");
+  const [inviteError, setInviteError] = useState("");
+  const [inviteLoading, setInviteLoading] = useState(false);
   const [remoteCursors, setRemoteCursors] = useState({});
   const [remoteDrawings, setRemoteDrawings] = useState({});
   const boardId = board?._id;
+  const userId = user?._id || user?.id;
+  const boardOwnerId = board?.owner?._id || board?.owner;
+  const isBoardOwner = !!userId && String(boardOwnerId) === String(userId);
+  const boardMembersById = new Map();
+  (board?.members || []).forEach((member) => {
+    const memberId = String(member.user?._id || member.user);
+    if (!boardMembersById.has(memberId)) boardMembersById.set(memberId, member);
+  });
+  const boardMembers = [...boardMembersById.values()];
+  const membership = board?.members?.find((member) =>
+    String(member.user?._id || member.user) === String(userId)
+  );
+  const canEdit = isBoardOwner || membership?.role === "editor";
 
   const resizeCanvas = useCallback(() => {
     const canvas = canvasRef.current;
@@ -184,7 +212,7 @@ const Whiteboard = () => {
 
   useEffect(() => {
     loadBoard();
-  }, [id]);
+  }, [id, inviteToken]);
 
   useEffect(() => {
     if (loading || !boardId || !token) return undefined;
@@ -234,6 +262,25 @@ const Whiteboard = () => {
       if (update.title) setBoardTitle(update.title);
       setSaveStatus("saved");
     });
+    socket.on("board:members-updated", (members) => {
+      setBoard((current) => current && ({ ...current, members }));
+    });
+    socket.on("board:error", () => setSaveStatus("error"));
+    socket.on("board:role-updated", (role) => {
+      setBoard((current) => current && ({
+        ...current,
+        members: current.members.map((member) =>
+          String(member.user?._id || member.user) === String(userId) ? { ...member, role } : member
+        ),
+      }));
+    });
+    socket.on("board:access-revoked", () => {
+      window.alert("Your access to this board was removed.");
+      navigate("/dashboard", { replace: true });
+    });
+    socket.on("disconnect", (reason) => {
+      if (reason === "io server disconnect") navigate("/dashboard", { replace: true });
+    });
 
     return () => {
       socket.disconnect();
@@ -241,26 +288,29 @@ const Whiteboard = () => {
       setRemoteCursors({});
       setRemoteDrawings({});
     };
-  }, [boardId, loading, token]);
+  }, [boardId, loading, token, userId, navigate]);
 
   const loadBoard = async () => {
     try {
       setLoading(true);
 
-      // A Mongo ObjectId in the URL means we're already a participant opening
-      // a board we've seen before. Anything else in that slot (a 6-character
-      // room code) means someone followed an invite link, so we route it
-      // through the join endpoint, which adds them as a member on the way in.
-      const isObjectId = /^[0-9a-fA-F]{24}$/.test(id);
-      const data = isObjectId ? await fetchBoardDetails(id) : await joinBoardByCode(id);
+      const isObjectId = /^[0-9a-fA-F]{24}$/.test(id || "");
+      const data = isObjectId
+        ? await fetchBoardDetails(id)
+        : await joinBoardByInvite(inviteToken || id || "");
 
       if (data.success && data.board) {
         setBoard(data.board);
         setBoardTitle(data.board.title || "Untitled Board");
         setElements(data.board.elements || []);
+        const ownerId = data.board.owner?._id || data.board.owner;
+        const currentMember = data.board.members?.find((member) =>
+          String(member.user?._id || member.user) === String(userId)
+        );
+        if (String(ownerId) !== String(userId) && currentMember?.role === "viewer") {
+          setActiveTool("pan");
+        }
 
-        // Normalize the URL to the canonical board id so autosave (and a
-        // page refresh) keep working off a real Mongo id, not the room code.
         if (!isObjectId) {
           navigate(`/board/${data.board._id}`, { replace: true });
         }
@@ -290,8 +340,13 @@ const Whiteboard = () => {
     return () => window.removeEventListener("resize", handleResize);
   }, [resizeCanvas, renderCanvas, elements, remoteDrawings, currentElement, pan, zoom]);
 
+  useEffect(() => () => {
+    if (copyStatusTimeoutRef.current) window.clearTimeout(copyStatusTimeoutRef.current);
+  }, []);
+
   const triggerAutoSave = useCallback(
     (newElements, updatedTitle) => {
+      if (!canEdit) return;
       setSaveStatus("saving");
       if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
 
@@ -307,18 +362,73 @@ const Whiteboard = () => {
         }
       }, 700);
     },
-    [id, boardTitle]
+    [id, boardTitle, canEdit]
   );
 
   const commitElements = (newElements) => {
+    if (!canEdit) return;
     setElements(newElements);
     triggerAutoSave(newElements);
   };
 
   const handleClearCanvas = () => {
+    if (!canEdit) return;
     if (elements.length === 0) return;
     if (window.confirm("Are you sure you want to clear the entire whiteboard?")) {
       commitElements([]);
+    }
+  };
+
+  const openInvitePanel = () => {
+    if (!isBoardOwner) return;
+    const nextOpen = !showInvitePanel;
+    setShowInvitePanel(nextOpen);
+    setInviteError("");
+  };
+
+  const handleCreateInvite = async () => {
+    setInviteLoading(true);
+    setInviteError("");
+    setInviteUrl("");
+    setCopyStatus("idle");
+    if (copyStatusTimeoutRef.current) window.clearTimeout(copyStatusTimeoutRef.current);
+    try {
+      const result = await createBoardInvite(boardId, inviteRole, inviteExpiration);
+      setInviteUrl(`${window.location.origin}/invite#${result.invite.token}`);
+    } catch (error) {
+      setInviteError(error.response?.data?.message || "Could not create invite");
+    } finally {
+      setInviteLoading(false);
+    }
+  };
+
+  const handleMemberRoleChange = async (memberId, role) => {
+    try {
+      await updateBoardMemberRole(boardId, memberId, role);
+      setBoard((current) => current && ({
+        ...current,
+        members: [...new Map(current.members.map((member) => {
+          const id = String(member.user?._id || member.user);
+          return [id, id === String(memberId) ? { ...member, role } : member];
+        })).values()],
+      }));
+    } catch (error) {
+      setInviteError(error.response?.data?.message || "Could not update member access");
+    }
+  };
+
+  const handleRemoveMember = async (memberId) => {
+    if (!window.confirm("Remove this person's access to the board?")) return;
+    try {
+      await removeBoardMember(boardId, memberId);
+      setBoard((current) => current && ({
+        ...current,
+        members: current.members.filter((member) =>
+          String(member.user?._id || member.user) !== String(memberId)
+        ),
+      }));
+    } catch (error) {
+      setInviteError(error.response?.data?.message || "Could not remove member");
     }
   };
 
@@ -408,6 +518,8 @@ const Whiteboard = () => {
       setPanStart({ x: e.clientX - pan.x, y: e.clientY - pan.y });
       return;
     }
+
+    if (!canEdit) return;
 
     if (e.button !== 0) return;
 
@@ -579,6 +691,10 @@ const Whiteboard = () => {
   };
 
   const finalizeTextInput = () => {
+    if (!canEdit) {
+      setTextInput({ visible: false, x: 0, y: 0, text: "" });
+      return;
+    }
     if (textInput.text.trim()) {
       const newTextElement = {
         id: Date.now().toString(),
@@ -596,6 +712,7 @@ const Whiteboard = () => {
 
   const handleTitleSubmit = (e) => {
     e.preventDefault();
+    if (!canEdit) return;
     setIsEditingTitle(false);
     triggerAutoSave(elements, boardTitle.trim() || "Untitled Board");
   };
@@ -635,7 +752,7 @@ const Whiteboard = () => {
 
           <div className="h-4 w-px bg-outline-variant/50"></div>
 
-          {isEditingTitle ? (
+          {isEditingTitle && canEdit ? (
             <form onSubmit={handleTitleSubmit} className="flex items-center">
               <input
                 type="text"
@@ -648,14 +765,18 @@ const Whiteboard = () => {
             </form>
           ) : (
             <div
-              onClick={() => setIsEditingTitle(true)}
-              className="flex items-center gap-1.5 cursor-pointer hover:bg-surface-variant/40 px-2 py-1 rounded-lg transition-colors"
-              title="Click to rename whiteboard"
+              onClick={() => canEdit && setIsEditingTitle(true)}
+              className={`flex items-center gap-1.5 px-2 py-1 rounded-lg transition-colors ${canEdit ? "cursor-pointer hover:bg-surface-variant/40" : "cursor-default"}`}
+              title={canEdit ? "Click to rename whiteboard" : "View-only access"}
             >
               <span className="font-headline-md text-sm font-bold text-on-surface max-w-[200px] truncate">
                 {boardTitle}
               </span>
-              <span className="material-symbols-outlined text-[14px] text-outline">edit</span>
+              {canEdit ? (
+                <span className="material-symbols-outlined text-[14px] text-outline">edit</span>
+              ) : (
+                <span className="text-[10px] font-semibold uppercase text-outline">View only</span>
+              )}
             </div>
           )}
 
@@ -679,12 +800,9 @@ const Whiteboard = () => {
 
           <div className="h-4 w-px bg-outline-variant/50"></div>
 
-          <div className="relative">
+          {isBoardOwner && <div className="relative">
             <button
-              onClick={() => {
-                setShowInvitePanel((prev) => !prev);
-                setCopyStatus("idle");
-              }}
+              onClick={openInvitePanel}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-secondary-container/60 text-on-secondary-container hover:bg-secondary-container transition-colors cursor-pointer"
               title="Invite others to this whiteboard"
             >
@@ -694,55 +812,107 @@ const Whiteboard = () => {
 
             {showInvitePanel && (
               <div
-                className="absolute left-0 top-full mt-2 w-72 rounded-xl glass-panel border border-outline-variant shadow-2xl p-4 z-50 pointer-events-auto animate-in fade-in zoom-in-95 duration-150"
-                onMouseLeave={() => setShowInvitePanel(false)}
+                className="absolute left-0 top-full mt-2 w-80 max-h-[75vh] overflow-y-auto rounded-xl glass-panel border border-outline-variant shadow-2xl p-4 z-50 pointer-events-auto animate-in fade-in zoom-in-95 duration-150"
               >
-                <p className="font-label-md text-[11px] uppercase tracking-widest text-outline mb-2">
-                  Room Code
-                </p>
-                <div className="flex items-center gap-2 mb-3">
-                  <span className="flex-1 font-mono text-lg tracking-[0.25em] text-center bg-surface-container-lowest border border-outline-variant rounded-lg py-1.5 text-on-surface">
-                    {board?.roomCode || "------"}
-                  </span>
-                  <button
-                    onClick={() => {
-                      navigator.clipboard.writeText(board?.roomCode || "");
-                      setCopyStatus("code");
-                      setTimeout(() => setCopyStatus("idle"), 1500);
-                    }}
-                    className="p-2 rounded-lg hover:bg-surface-variant text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer"
-                    title="Copy room code"
-                  >
-                    <span className="material-symbols-outlined text-[18px]">
-                      {copyStatus === "code" ? "check" : "content_copy"}
-                    </span>
-                  </button>
+                <p className="font-label-md text-[11px] uppercase tracking-widest text-outline mb-2">New invite</p>
+                <div className="grid grid-cols-2 gap-1 rounded-lg bg-surface-container-lowest p-1 mb-3">
+                  {[{ value: "editor", label: "Can edit" }, { value: "viewer", label: "Can view" }].map((option) => (
+                    <button
+                      key={option.value}
+                      type="button"
+                      onClick={() => setInviteRole(option.value)}
+                      className={`rounded-md px-2 py-2 text-xs font-semibold ${inviteRole === option.value ? "bg-primary-container text-on-primary-container" : "text-on-surface-variant hover:bg-surface-variant"}`}
+                    >
+                      {option.label}
+                    </button>
+                  ))}
                 </div>
-
-                <p className="font-label-md text-[11px] uppercase tracking-widest text-outline mb-2">
-                  Invite Link
-                </p>
-                <button
-                  onClick={() => {
-                    const link = `${window.location.origin}/board/${board?.roomCode}`;
-                    navigator.clipboard.writeText(link);
-                    setCopyStatus("link");
-                    setTimeout(() => setCopyStatus("idle"), 1500);
-                  }}
-                  className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold bg-primary-container text-on-primary-container hover:glow-primary active:scale-95 transition-all cursor-pointer"
+                <label className="block text-xs text-on-surface-variant mb-1" htmlFor="invite-expiration">Expires after</label>
+                <select
+                  id="invite-expiration"
+                  value={inviteExpiration}
+                  onChange={(event) => setInviteExpiration(Number(event.target.value))}
+                  className="w-full rounded-lg bg-surface-container-lowest border border-outline-variant px-3 py-2 text-sm text-on-surface mb-3"
                 >
-                  <span className="material-symbols-outlined text-[16px]">
-                    {copyStatus === "link" ? "check" : "link"}
-                  </span>
-                  <span>{copyStatus === "link" ? "Link copied" : "Copy invite link"}</span>
+                  <option value={1}>1 day</option>
+                  <option value={7}>7 days</option>
+                  <option value={30}>30 days</option>
+                </select>
+                <button
+                  type="button"
+                  onClick={handleCreateInvite}
+                  disabled={inviteLoading}
+                  className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-lg text-xs font-semibold bg-primary-container text-on-primary-container disabled:opacity-50"
+                >
+                  <span className="material-symbols-outlined text-[16px]">link</span>
+                  {inviteLoading ? "Creating..." : "Create invite link"}
                 </button>
-
-                <p className="font-body-sm text-[11px] text-outline mt-3 leading-relaxed">
-                  Anyone with this code or link can join and draw on this board.
-                </p>
+                {inviteUrl && (
+                  <div className="mt-3 flex gap-2">
+                    <input readOnly value={inviteUrl} aria-label="New invite link" className="min-w-0 flex-1 rounded-lg bg-surface-container-lowest border border-outline-variant px-2 py-2 text-[11px] text-on-surface" />
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          await navigator.clipboard.writeText(inviteUrl);
+                          setCopyStatus("link");
+                          if (copyStatusTimeoutRef.current) window.clearTimeout(copyStatusTimeoutRef.current);
+                          copyStatusTimeoutRef.current = window.setTimeout(() => {
+                            setCopyStatus("idle");
+                            copyStatusTimeoutRef.current = null;
+                          }, 1500);
+                        } catch {
+                          setInviteError("Could not copy invite link");
+                        }
+                      }}
+                      className="rounded-lg bg-secondary-container px-2 text-on-secondary-container"
+                      title="Copy invite link"
+                    >
+                      <span className="material-symbols-outlined text-[18px]">{copyStatus === "link" ? "check" : "content_copy"}</span>
+                    </button>
+                  </div>
+                )}
+                {inviteError && <p role="alert" className="mt-2 text-xs text-error">{inviteError}</p>}
+                <div className="mt-4 border-t border-outline-variant/50 pt-3">
+                  <p className="font-label-md text-[11px] uppercase tracking-widest text-outline mb-2">Board access</p>
+                  {boardMembers.map((member) => {
+                    const memberUser = member.user;
+                    const memberId = memberUser?._id || memberUser;
+                    const owner = String(memberId) === String(boardOwnerId);
+                    return (
+                      <div key={memberId} className="flex items-center justify-between gap-2 border-b border-outline-variant/30 py-2 last:border-0">
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-semibold text-on-surface">{memberUser?.name || "Board member"}{owner ? " (you)" : ""}</p>
+                          <p className="text-[10px] text-outline">{owner ? "Owner" : member.role}</p>
+                        </div>
+                        {!owner && (
+                          <div className="flex shrink-0 items-center gap-1">
+                            <select
+                              aria-label={`Access for ${memberUser?.name || "member"}`}
+                              value={member.role}
+                              onChange={(event) => handleMemberRoleChange(String(memberId), event.target.value)}
+                              className="max-w-[90px] rounded bg-surface-container-lowest border border-outline-variant px-1.5 py-1 text-[10px] text-on-surface"
+                            >
+                              <option value="editor">Editor</option>
+                              <option value="viewer">Viewer</option>
+                            </select>
+                            <button
+                              type="button"
+                              onClick={() => handleRemoveMember(String(memberId))}
+                              className="rounded p-1 text-error hover:bg-error-container/20"
+                              title={`Remove ${memberUser?.name || "member"}`}
+                            >
+                              <span className="material-symbols-outlined text-[16px]">person_remove</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
-          </div>
+          </div>}
         </div>
 
         <div className="flex items-center gap-2 glass-panel px-3 py-2 rounded-2xl shadow-xl pointer-events-auto border border-outline-variant/60">
@@ -765,7 +935,8 @@ const Whiteboard = () => {
 
           <button
             onClick={handleClearCanvas}
-            className="p-1.5 rounded-xl hover:bg-surface-variant text-error hover:bg-error-container/20 transition-colors cursor-pointer"
+            disabled={!canEdit}
+            className="p-1.5 rounded-xl hover:bg-surface-variant text-error hover:bg-error-container/20 transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
             title="Clear Canvas"
           >
             <span className="material-symbols-outlined text-[20px]">delete_sweep</span>
@@ -792,7 +963,7 @@ const Whiteboard = () => {
           { id: "arrow", icon: "arrow_right_alt", label: "Arrow" },
           { id: "text", icon: "title", label: "Text Label" },
           { id: "eraser", icon: "ink_eraser", label: "Eraser" },
-        ].map((tool) => {
+        ].filter((tool) => canEdit || tool.id === "pan").map((tool) => {
           const isActive = activeTool === tool.id;
           return (
             <button
@@ -811,7 +982,7 @@ const Whiteboard = () => {
         })}
       </div>
 
-      {activeTool !== "eraser" && activeTool !== "pan" && (
+      {canEdit && activeTool !== "eraser" && activeTool !== "pan" && (
         <div className="absolute bottom-5 left-1/2 -translate-x-1/2 z-40 flex items-center gap-5 glass-panel px-5 py-2.5 rounded-2xl shadow-2xl border border-outline-variant/60 animate-in fade-in zoom-in-95 duration-150">
           <div className="flex items-center gap-1.5">
             {VIVID_COLORS.map((c) => (
@@ -874,7 +1045,7 @@ const Whiteboard = () => {
         </button>
       </div>
 
-      {textInput.visible && (
+      {textInput.visible && canEdit && (
         <input
           ref={textInputRef}
           type="text"

@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
-import { fetchUserBoards, createNewBoard, removeBoard, joinBoardByCode } from "../services/boardService";
+import { fetchUserBoards, createNewBoard, removeBoard, joinBoardByInvite } from "../services/boardService";
 
 const gradients = [
   "from-indigo-950/80 via-slate-900 to-indigo-900/40",
@@ -98,14 +98,14 @@ const Dashboard = () => {
   const handleJoinBoard = async (e) => {
     e.preventDefault();
     if (!joinCode.trim()) {
-      setJoinError("Enter the room code you were given");
+      setJoinError("Paste the invite link or token you were given");
       return;
     }
 
     try {
       setIsJoining(true);
       setJoinError("");
-      const response = await joinBoardByCode(joinCode.trim());
+      const response = await joinBoardByInvite(joinCode.trim());
 
       if (response.success && response.board) {
         setJoinCode("");
@@ -113,7 +113,7 @@ const Dashboard = () => {
         navigate(`/board/${response.board._id}`);
       }
     } catch (err) {
-      setJoinError(err.response?.data?.message || "Couldn't find a board with that code");
+      setJoinError(err.response?.data?.message || "This invite link is invalid or has expired");
     } finally {
       setIsJoining(false);
     }
@@ -610,7 +610,7 @@ const Dashboard = () => {
             </div>
 
             <p className="font-body-sm text-xs text-outline mb-4">
-              Ask the board owner for their 6-character room code, or paste the invite link they sent you.
+              Paste the secure invite link or its token. Invites expire and can be revoked by the board owner.
             </p>
 
             {joinError && (
@@ -622,17 +622,17 @@ const Dashboard = () => {
             <form onSubmit={handleJoinBoard} className="flex flex-col gap-4">
               <div>
                 <label className="block text-xs font-semibold uppercase tracking-wider text-on-surface-variant mb-1.5">
-                  Room Code
+                  Invite Link or Token
                 </label>
                 <input
                   type="text"
                   required
                   autoFocus
-                  placeholder="e.g. 4F9A2C"
+                  placeholder="Paste invite link or token"
                   value={joinCode}
-                  onChange={(e) => setJoinCode(e.target.value.toUpperCase())}
-                  maxLength={6}
-                  className="w-full bg-surface-container-lowest border border-outline-variant rounded-xl px-4 py-2.5 text-sm tracking-[0.3em] font-mono text-center text-on-surface placeholder:text-outline/60 placeholder:tracking-normal focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
+                  onChange={(e) => setJoinCode(e.target.value)}
+                  maxLength={2048}
+                  className="w-full bg-surface-container-lowest border border-outline-variant rounded-xl px-4 py-2.5 text-sm text-on-surface placeholder:text-outline/60 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary transition-all"
                 />
               </div>
 

@@ -5,7 +5,7 @@ const User = require("../models/userModel");
 const generateToken = (id) => {
   return jwt.sign(
     { id },
-    process.env.JWT_SECRET || "boardly_super_secure_jwt_secret_key_2026_industrial_humanist",
+    process.env.JWT_SECRET,
     {
       expiresIn: process.env.JWT_EXPIRES_IN || "7d",
     }

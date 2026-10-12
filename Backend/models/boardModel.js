@@ -1,5 +1,18 @@
 const mongoose = require("mongoose");
 
+const inviteSchema = new mongoose.Schema(
+  {
+    tokenHash: { type: String, required: true },
+    role: { type: String, enum: ["editor", "viewer"], required: true },
+    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+    createdAt: { type: Date, default: Date.now },
+    expiresAt: { type: Date, required: true },
+    revokedAt: { type: Date, default: null },
+    deniedUsers: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
+  },
+  { timestamps: false }
+);
+
 const boardSchema = new mongoose.Schema(
   {
     title: {
@@ -39,13 +52,9 @@ const boardSchema = new mongoose.Schema(
         },
       },
     ],
-    roomCode: {
-      type: String,
-      required: true,
-      unique: true,
-      uppercase: true,
-      trim: true,
-      index: true,
+    invites: {
+      type: [inviteSchema],
+      default: [],
     },
     elements: {
       type: Array,
