@@ -172,10 +172,14 @@ const updateBoardCanvas = async (req, res) => {
       });
     }
 
-    if (board.owner.toString() !== req.user._id.toString()) {
+    const isOwner = board.owner.toString() === req.user._id.toString();
+    const membership = board.members.find(
+      (member) => member.user.toString() === req.user._id.toString()
+    );
+    if (!isOwner && membership?.role !== "editor") {
       return res.status(403).json({
         success: false,
-        message: "Only the board owner can edit this board",
+        message: "You do not have permission to edit this board",
       });
     }
 
@@ -184,6 +188,11 @@ const updateBoardCanvas = async (req, res) => {
     if (thumbnail !== undefined) board.thumbnail = thumbnail;
 
     await board.save();
+
+    req.app.get("io")?.to(`board:${board._id}`).emit("board:updated", {
+      elements: board.elements,
+      title: board.title,
+    });
 
     return res.status(200).json({
       success: true,
