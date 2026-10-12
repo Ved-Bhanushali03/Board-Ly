@@ -1,5 +1,5 @@
 import React from "react";
-import { BrowserRouter, Routes, Route, Navigate } from "react-router-dom";
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import Register from "./pages/Register";
 import Login from "./pages/Login";
@@ -8,6 +8,7 @@ import Whiteboard from "./pages/Whiteboard";
 
 const ProtectedRoute = ({ children }) => {
   const { isAuthenticated, loading } = useAuth();
+  const location = useLocation();
 
   if (loading) {
     return (
@@ -18,7 +19,7 @@ const ProtectedRoute = ({ children }) => {
   }
 
   if (!isAuthenticated) {
-    return <Navigate to="/login" replace />;
+    return <Navigate to="/login" state={{ from: location }} replace />;
   }
 
   return children;
@@ -26,6 +27,7 @@ const ProtectedRoute = ({ children }) => {
 
 const PublicOnlyRoute = ({ children }) => {
   const { isAuthenticated, loading } = useAuth();
+  const location = useLocation();
 
   if (loading) {
     return (
@@ -36,7 +38,11 @@ const PublicOnlyRoute = ({ children }) => {
   }
 
   if (isAuthenticated) {
-    return <Navigate to="/dashboard" replace />;
+    const destination = location.state?.from;
+    const to = destination
+      ? `${destination.pathname}${destination.search || ""}${destination.hash || ""}`
+      : "/dashboard";
+    return <Navigate to={to} replace />;
   }
 
   return children;
@@ -74,6 +80,14 @@ function App() {
           />
           <Route
             path="/board/:id"
+            element={
+              <ProtectedRoute>
+                <Whiteboard />
+              </ProtectedRoute>
+            }
+          />
+          <Route
+            path="/invite"
             element={
               <ProtectedRoute>
                 <Whiteboard />

@@ -1,10 +1,11 @@
 import React, { useState } from "react";
-import { Link, useNavigate } from "react-router-dom";
+import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import "./Auth.css";
 
 const Login = () => {
   const navigate = useNavigate();
+  const location = useLocation();
   const { login } = useAuth();
 
   // Form State
@@ -70,7 +71,8 @@ const Login = () => {
       if (result.success) {
         setServerSuccess(result.message || "Logged in successfully!");
         setTimeout(() => {
-          navigate("/dashboard");
+          const destination = location.state?.from;
+          navigate(destination ? `${destination.pathname}${destination.search || ""}${destination.hash || ""}` : "/dashboard", { replace: true });
         }, 1000);
       } else {
         setServerError(result.message);
@@ -247,7 +249,7 @@ const Login = () => {
           {/* Footer with Register link */}
           <div className="auth-footer">
             Don't have an account yet?
-            <Link to="/register" className="auth-link">
+            <Link to="/register" state={location.state} className="auth-link">
               Create Account
             </Link>
           </div>

@@ -27,12 +27,44 @@ export const fetchBoardDetails = async (id) => {
   return response.data;
 };
 
-export const joinBoardByCode = async (roomCode) => {
+export const joinBoardByInvite = async (inviteInput) => {
+  let inviteToken = inviteInput.trim();
+  try {
+    const inviteUrl = new URL(inviteToken);
+    inviteToken = inviteUrl.hash.slice(1)
+      || inviteUrl.pathname.split("/").filter(Boolean).pop()
+      || "";
+  } catch {
+    // The input can be either the raw token or the full invite URL.
+  }
   const response = await axios.post(
     `${API_URL}/api/boards/join`,
-    { roomCode },
+    { inviteToken },
     getAuthHeaders()
   );
+  return response.data;
+};
+
+export const createBoardInvite = async (id, role, expiresInDays) => {
+  const response = await axios.post(
+    `${API_URL}/api/boards/${id}/invites`,
+    { role, expiresInDays },
+    getAuthHeaders()
+  );
+  return response.data;
+};
+
+export const updateBoardMemberRole = async (id, userId, role) => {
+  const response = await axios.patch(
+    `${API_URL}/api/boards/${id}/members/${userId}`,
+    { role },
+    getAuthHeaders()
+  );
+  return response.data;
+};
+
+export const removeBoardMember = async (id, userId) => {
+  const response = await axios.delete(`${API_URL}/api/boards/${id}/members/${userId}`, getAuthHeaders());
   return response.data;
 };
 

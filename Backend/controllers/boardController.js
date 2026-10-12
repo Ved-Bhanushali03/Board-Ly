@@ -1,26 +1,27 @@
 const crypto = require("crypto");
 const Board = require("../models/boardModel");
 
-const generateUniqueRoomCode = async () => {
-  let isUnique = false;
-  let code = "";
+const isBoardOwner = (board, userId) => board.owner.toString() === userId.toString();
+const hashInviteToken = (token) => crypto.createHash("sha256").update(token).digest("hex");
+const boardIdPattern = /^[0-9a-fA-F]{24}$/;
 
-  while (!isUnique) {
-    code = crypto.randomBytes(3).toString("hex").toUpperCase();
-    const existing = await Board.findOne({ roomCode: code });
-    if (!existing) {
-      isUnique = true;
+const normalizeBoardMembers = (members) => {
+  const uniqueMembers = new Map();
+  members.forEach((member) => {
+    const userId = String(member.user?._id || member.user);
+    const existingMember = uniqueMembers.get(userId);
+    if (!existingMember) {
+      uniqueMembers.set(userId, member);
+    } else if (existingMember.role !== "owner" && member.role === "viewer") {
+      existingMember.role = "viewer";
     }
-  }
-
-  return code;
+  });
+  return [...uniqueMembers.values()];
 };
 
 const createBoard = async (req, res) => {
   try {
     const { title, description } = req.body;
-
-    const roomCode = await generateUniqueRoomCode();
 
     const board = await Board.create({
       title: title && title.trim() ? title.trim() : "Untitled Board",
@@ -33,13 +34,13 @@ const createBoard = async (req, res) => {
           joinedAt: new Date(),
         },
       ],
-      roomCode,
       elements: [],
       stickyNotes: [],
     });
 
     const populatedBoard = await Board.findById(board._id)
-      .populate("owner", "name email avatarColor");
+      .select("-invites")
+      .populate("owner", "name avatarColor");
 
     return res.status(201).json({
       success: true,
@@ -50,15 +51,18 @@ const createBoard = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Failed to create board",
-      error: error.message,
     });
   }
 };
 
 const getUserBoards = async (req, res) => {
   try {
-    const boards = await Board.find({ owner: req.user._id })
-      .populate("owner", "name email avatarColor")
+    const boards = await Board.find({
+      $or: [{ owner: req.user._id }, { "members.user": req.user._id }],
+    })
+      .select("-invites")
+      .populate("owner", "name avatarColor")
+      .populate("members.user", "name avatarColor")
       .sort({ updatedAt: -1 });
 
     return res.status(200).json({
@@ -70,7 +74,6 @@ const getUserBoards = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Failed to retrieve boards",
-      error: error.message,
     });
   }
 };
@@ -79,12 +82,17 @@ const getBoardById = async (req, res) => {
   try {
     const { id } = req.params;
 
-    const query = id.match(/^[0-9a-fA-F]{24}$/)
-      ? { _id: id }
-      : { roomCode: id.toUpperCase() };
+    if (!boardIdPattern.test(id)) {
+      return res.status(400).json({ success: false, message: "Invalid board id" });
+    }
 
-    const board = await Board.findOne(query)
-      .populate("owner", "name email avatarColor");
+    const board = await Board.findOne({
+      _id: id,
+      $or: [{ owner: req.user._id }, { "members.user": req.user._id }],
+    })
+      .select("-invites")
+      .populate("owner", "name avatarColor")
+      .populate("members.user", "name avatarColor");
 
     if (!board) {
       return res.status(404).json({
@@ -101,60 +109,189 @@ const getBoardById = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Failed to fetch board details",
-      error: error.message,
     });
   }
 };
 
 
-const joinBoardByRoomCode = async (req, res) => {
+const joinBoardByInvite = async (req, res) => {
   try {
-    const { roomCode } = req.body;
-
-    if (!roomCode || !roomCode.trim()) {
-      return res.status(400).json({
-        success: false,
-        message: "Please enter a room code",
-      });
+    const { inviteToken } = req.body;
+    if (typeof inviteToken !== "string" || !/^[A-Za-z0-9_-]{43}$/.test(inviteToken)) {
+      return res.status(400).json({ success: false, message: "Invalid or expired invite link" });
     }
 
-    const board = await Board.findOne({ roomCode: roomCode.trim().toUpperCase() })
-      .populate("owner", "name email avatarColor")
-      .populate("members.user", "name email avatarColor");
+    const now = new Date();
+    const tokenHash = hashInviteToken(inviteToken);
+    const board = await Board.findOne({
+      invites: {
+        $elemMatch: {
+          tokenHash,
+          revokedAt: null,
+          expiresAt: { $gt: now },
+        },
+      },
+    });
 
     if (!board) {
-      return res.status(404).json({
-        success: false,
-        message: "No board found for that room code. Double-check it and try again.",
-      });
+      return res.status(404).json({ success: false, message: "Invalid or expired invite link" });
     }
 
-    const isOwner = board.owner._id.toString() === req.user._id.toString();
-    const alreadyMember = board.members.some(
-      (m) => m.user._id.toString() === req.user._id.toString()
-    );
-
-    if (!isOwner && !alreadyMember) {
+    const invite = board.invites.find((item) => item.tokenHash === tokenHash);
+    const isOwner = isBoardOwner(board, req.user._id);
+    const originalMemberCount = board.members.length;
+    board.members = normalizeBoardMembers(board.members);
+    const membership = board.members.find((member) => member.user.toString() === req.user._id.toString());
+    if (!invite || invite.deniedUsers.some((deniedUser) => deniedUser.toString() === req.user._id.toString())) {
+      return res.status(404).json({ success: false, message: "Invalid or expired invite link" });
+    }
+    let membersChanged = board.members.length !== originalMemberCount;
+    if (!isOwner && !membership) {
       board.members.push({
         user: req.user._id,
-        role: "editor",
+        role: invite.role,
         joinedAt: new Date(),
       });
-      await board.save();
-      await board.populate("members.user", "name email avatarColor");
+      membersChanged = true;
+    } else if (!isOwner && invite.role === "editor" && membership.role === "viewer") {
+      membership.role = "editor";
+      membersChanged = true;
     }
+    if (membersChanged) await board.save();
 
+    await board.populate("owner", "name avatarColor");
+    await board.populate("members.user", "name avatarColor");
+    if (membersChanged) {
+      req.app.get("io")?.to(`board:${board._id}`).emit("board:members-updated", board.members);
+    }
+    board.invites = undefined;
     return res.status(200).json({
       success: true,
-      message: isOwner || alreadyMember ? "Rejoined board" : "Joined board successfully",
+      message: "Joined board successfully",
       board,
     });
   } catch (error) {
     return res.status(500).json({
       success: false,
       message: "Failed to join board",
-      error: error.message,
     });
+  }
+};
+
+const createBoardInvite = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { role, expiresInDays = 7 } = req.body;
+    if (!boardIdPattern.test(id)) return res.status(400).json({ success: false, message: "Invalid board id" });
+    if (!["editor", "viewer"].includes(role)) return res.status(400).json({ success: false, message: "Choose editor or viewer access" });
+    if (![1, 7, 30].includes(Number(expiresInDays))) return res.status(400).json({ success: false, message: "Invite expiration must be 1, 7, or 30 days" });
+
+    const board = await Board.findById(id);
+    if (!board) return res.status(404).json({ success: false, message: "Board not found" });
+    if (!isBoardOwner(board, req.user._id)) return res.status(403).json({ success: false, message: "Only the board owner can manage invites" });
+
+    const now = new Date();
+    board.invites = board.invites.filter((invite) => !invite.revokedAt && invite.expiresAt > now);
+    if (board.invites.length >= 100) {
+      return res.status(429).json({ success: false, message: "Wait for an invite to expire before creating more" });
+    }
+
+    const token = crypto.randomBytes(32).toString("base64url");
+    const expiresAt = new Date(now.getTime() + Number(expiresInDays) * 24 * 60 * 60 * 1000);
+    const invite = {
+      tokenHash: hashInviteToken(token),
+      role,
+      createdBy: req.user._id,
+      expiresAt,
+    };
+    board.invites.push(invite);
+    await board.save();
+    const savedInvite = board.invites[board.invites.length - 1];
+
+    return res.status(201).json({
+      success: true,
+      invite: { id: savedInvite._id, token, role, expiresAt },
+    });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: "Failed to create invite" });
+  }
+};
+
+const updateBoardMemberRole = async (req, res) => {
+  try {
+    const { id, userId } = req.params;
+    const { role } = req.body;
+    if (!boardIdPattern.test(id) || !boardIdPattern.test(userId)) return res.status(400).json({ success: false, message: "Invalid board member" });
+    if (!["editor", "viewer"].includes(role)) return res.status(400).json({ success: false, message: "Choose editor or viewer access" });
+
+    const board = await Board.findById(id);
+    if (!board) return res.status(404).json({ success: false, message: "Board not found" });
+    if (!isBoardOwner(board, req.user._id)) return res.status(403).json({ success: false, message: "Only the board owner can manage members" });
+    if (userId === board.owner.toString()) return res.status(400).json({ success: false, message: "The owner role cannot be changed" });
+
+    board.members = normalizeBoardMembers(board.members);
+    const member = board.members.find((item) => item.user.toString() === userId);
+    if (!member) return res.status(404).json({ success: false, message: "Board member not found" });
+    member.role = role;
+    if (role === "viewer") {
+      const now = new Date();
+      board.invites.forEach((invite) => {
+        if (invite.role === "editor" && !invite.revokedAt && invite.expiresAt > now) invite.deniedUsers.addToSet(userId);
+      });
+    }
+    await board.save();
+
+    const io = req.app.get("io");
+    await board.populate("members.user", "name avatarColor");
+    io?.to(`board:${id}`).emit("board:members-updated", board.members);
+    const sockets = await io?.in(`board:${id}`).fetchSockets() || [];
+    for (const socket of sockets) {
+      if (socket.data.user.id === userId) {
+        socket.data.boardRole = role;
+        socket.data.preview = null;
+        socket.emit("board:role-updated", role);
+        socket.to(`board:${id}`).emit("drawing:cancel", socket.id);
+      }
+    }
+
+    return res.status(200).json({ success: true, role });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: "Failed to update board member" });
+  }
+};
+
+const removeBoardMember = async (req, res) => {
+  try {
+    const { id, userId } = req.params;
+    if (!boardIdPattern.test(id) || !boardIdPattern.test(userId)) return res.status(400).json({ success: false, message: "Invalid board member" });
+    const board = await Board.findById(id);
+    if (!board) return res.status(404).json({ success: false, message: "Board not found" });
+    if (!isBoardOwner(board, req.user._id)) return res.status(403).json({ success: false, message: "Only the board owner can manage members" });
+    if (userId === board.owner.toString()) return res.status(400).json({ success: false, message: "The owner cannot be removed" });
+
+    const memberExists = board.members.some((item) => item.user.toString() === userId);
+    if (!memberExists) return res.status(404).json({ success: false, message: "Board member not found" });
+    board.members.pull({ user: userId });
+    const now = new Date();
+    board.invites.forEach((invite) => {
+      if (!invite.revokedAt && invite.expiresAt > now) invite.deniedUsers.addToSet(userId);
+    });
+    await board.save();
+
+    const io = req.app.get("io");
+    await board.populate("members.user", "name avatarColor");
+    io?.to(`board:${id}`).emit("board:members-updated", board.members);
+    const sockets = await io?.in(`board:${id}`).fetchSockets() || [];
+    for (const socket of sockets) {
+      if (socket.data.user.id === userId) {
+        socket.emit("board:access-revoked");
+        socket.disconnect(true);
+      }
+    }
+
+    return res.status(200).json({ success: true, message: "Member removed" });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: "Failed to remove board member" });
   }
 };
 
@@ -162,6 +299,19 @@ const updateBoardCanvas = async (req, res) => {
   try {
     const { id } = req.params;
     const { elements, title, thumbnail } = req.body;
+
+    if (!boardIdPattern.test(id)) {
+      return res.status(400).json({ success: false, message: "Invalid board id" });
+    }
+    if (elements !== undefined && !isValidCanvas(elements)) {
+      return res.status(400).json({ success: false, message: "Canvas data is invalid or too large" });
+    }
+    if (title !== undefined && (typeof title !== "string" || title.length > 100)) {
+      return res.status(400).json({ success: false, message: "Board title is invalid" });
+    }
+    if (thumbnail !== undefined && (typeof thumbnail !== "string" || thumbnail.length > 2000000)) {
+      return res.status(400).json({ success: false, message: "Board thumbnail is invalid" });
+    }
 
     const board = await Board.findById(id);
 
@@ -194,6 +344,7 @@ const updateBoardCanvas = async (req, res) => {
       title: board.title,
     });
 
+    board.invites = undefined;
     return res.status(200).json({
       success: true,
       message: "Board updated successfully",
@@ -203,7 +354,6 @@ const updateBoardCanvas = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Failed to update board",
-      error: error.message,
     });
   }
 };
@@ -211,6 +361,7 @@ const updateBoardCanvas = async (req, res) => {
 const deleteBoard = async (req, res) => {
   try {
     const { id } = req.params;
+    if (!boardIdPattern.test(id)) return res.status(400).json({ success: false, message: "Invalid board id" });
 
     const board = await Board.findById(id);
 
@@ -229,6 +380,7 @@ const deleteBoard = async (req, res) => {
     }
 
     await Board.findByIdAndDelete(id);
+    req.app.get("io")?.in(`board:${id}`).disconnectSockets(true);
 
     return res.status(200).json({
       success: true,
@@ -238,16 +390,47 @@ const deleteBoard = async (req, res) => {
     return res.status(500).json({
       success: false,
       message: "Failed to delete board",
-      error: error.message,
     });
   }
 };
+
+function isValidCanvas(elements) {
+  if (!Array.isArray(elements) || elements.length > 25000) return false;
+  return elements.every((element) => {
+    if (!element || typeof element !== "object" || Array.isArray(element)) return false;
+    if (typeof element.id !== "string" || element.id.length > 100) return false;
+    if (typeof element.color !== "string" || !/^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i.test(element.color)) return false;
+    if (!Number.isFinite(element.strokeWidth) || element.strokeWidth < 1 || element.strokeWidth > 100) return false;
+
+    if (element.type === "pen") {
+      return Array.isArray(element.points)
+        && element.points.length > 0
+        && element.points.length <= 10000
+        && element.points.every((point) => Number.isFinite(point?.x) && Number.isFinite(point?.y)
+          && Math.abs(point.x) <= 10000000 && Math.abs(point.y) <= 10000000);
+    }
+    if (element.type === "text") {
+      return typeof element.text === "string"
+        && element.text.length <= 10000
+        && Number.isFinite(element.x)
+        && Number.isFinite(element.y)
+        && Math.abs(element.x) <= 10000000
+        && Math.abs(element.y) <= 10000000;
+    }
+    return ["rectangle", "circle", "line", "arrow"].includes(element.type)
+      && [element.x, element.y, element.width, element.height].every(Number.isFinite)
+      && [element.x, element.y, element.width, element.height].every((value) => Math.abs(value) <= 10000000);
+  });
+}
 
 module.exports = {
   createBoard,
   getUserBoards,
   getBoardById,
-  joinBoardByRoomCode,
+  joinBoardByInvite,
+  createBoardInvite,
+  updateBoardMemberRole,
+  removeBoardMember,
   updateBoardCanvas,
   deleteBoard,
 };
