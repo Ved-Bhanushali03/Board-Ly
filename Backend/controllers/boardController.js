@@ -298,13 +298,16 @@ const removeBoardMember = async (req, res) => {
 const updateBoardCanvas = async (req, res) => {
   try {
     const { id } = req.params;
-    const { elements, title, thumbnail } = req.body;
+    const { elements, stickyNotes, title, thumbnail } = req.body;
 
     if (!boardIdPattern.test(id)) {
       return res.status(400).json({ success: false, message: "Invalid board id" });
     }
     if (elements !== undefined && !isValidCanvas(elements)) {
       return res.status(400).json({ success: false, message: "Canvas data is invalid or too large" });
+    }
+    if (stickyNotes !== undefined && !isValidStickyNotes(stickyNotes)) {
+      return res.status(400).json({ success: false, message: "Sticky note data is invalid or too large" });
     }
     if (title !== undefined && (typeof title !== "string" || title.length > 100)) {
       return res.status(400).json({ success: false, message: "Board title is invalid" });
@@ -334,15 +337,17 @@ const updateBoardCanvas = async (req, res) => {
     }
 
     if (elements !== undefined) board.elements = elements;
+    if (stickyNotes !== undefined) board.stickyNotes = stickyNotes;
     if (title !== undefined && title.trim()) board.title = title.trim();
     if (thumbnail !== undefined) board.thumbnail = thumbnail;
 
     await board.save();
 
-    req.app.get("io")?.to(`board:${board._id}`).emit("board:updated", {
-      elements: board.elements,
-      title: board.title,
-    });
+    const update = {};
+    if (elements !== undefined) update.elements = board.elements;
+    if (stickyNotes !== undefined) update.stickyNotes = board.stickyNotes;
+    if (title !== undefined) update.title = board.title;
+    req.app.get("io")?.to(`board:${board._id}`).emit("board:updated", update);
 
     board.invites = undefined;
     return res.status(200).json({
@@ -393,6 +398,34 @@ const deleteBoard = async (req, res) => {
     });
   }
 };
+
+function isValidStickyNotes(notes) {
+  if (!Array.isArray(notes) || notes.length > 100) return false;
+  const ids = new Set();
+  const shapes = ["rectangle", "rounded", "circle", "oval", "square", "card"];
+  const alignments = ["left", "center", "right"];
+  const isHexColor = (value) => typeof value === "string" && /^#[\da-f]{6}$/i.test(value);
+
+  return notes.every((note) => {
+    if (!note || typeof note !== "object" || Array.isArray(note)) return false;
+    if (typeof note.id !== "string" || !note.id.length || note.id.length > 100 || ids.has(note.id)) return false;
+    ids.add(note.id);
+
+    return typeof note.text === "string"
+      && note.text.length <= 10000
+      && isHexColor(note.backgroundColor)
+      && isHexColor(note.textColor)
+      && Number.isFinite(note.opacity) && note.opacity >= 0 && note.opacity <= 100
+      && shapes.includes(note.shape)
+      && [note.x, note.y].every((value) => Number.isFinite(value) && Math.abs(value) <= 10000000)
+      && Number.isFinite(note.width) && note.width >= 120 && note.width <= 1000
+      && Number.isFinite(note.height) && note.height >= 120 && note.height <= 1000
+      && Number.isFinite(note.fontSize) && note.fontSize >= 10 && note.fontSize <= 48
+      && [note.bold, note.italic, note.underline, note.minimized, note.closed].every((value) => typeof value === "boolean")
+      && alignments.includes(note.align)
+      && Number.isFinite(note.zIndex) && Math.abs(note.zIndex) <= 1000000;
+  });
+}
 
 function isValidCanvas(elements) {
   if (!Array.isArray(elements) || elements.length > 25000) return false;

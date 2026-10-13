@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from "react";
+import { useState, useEffect, useRef, useCallback } from "react";
 import { useParams, useNavigate, useLocation } from "react-router-dom";
 import { io } from "socket.io-client";
 import { useAuth } from "../context/AuthContext";
@@ -10,6 +10,7 @@ import {
   saveBoardCanvas,
   updateBoardMemberRole,
 } from "../services/boardService";
+import StickyNotes from "./components/StickyNotes";
 
 const VIVID_COLORS = [
   { label: "White", value: "#ffffff" },
@@ -39,7 +40,12 @@ const Whiteboard = () => {
 
   const canvasRef = useRef(null);
   const saveTimeoutRef = useRef(null);
+  const stickyNotesRef = useRef([]);
+  const stickyNoteSaveTimersRef = useRef(new Map());
+  const stickyNotePreviewTimersRef = useRef(new Map());
+  const stickyNoteChangesRef = useRef(new Map());
   const copyStatusTimeoutRef = useRef(null);
+  const elementsRef = useRef([]);
   const socketRef = useRef(null);
   const lastCursorEmitRef = useRef(0);
   const lastDrawingEmitRef = useRef(0);
@@ -56,6 +62,8 @@ const Whiteboard = () => {
   const [strokeWidth, setStrokeWidth] = useState(4);
 
   const [elements, setElements] = useState([]);
+  const [stickyNotes, setStickyNotes] = useState([]);
+  const [selectedStickyNoteId, setSelectedStickyNoteId] = useState(null);
   const [isDrawing, setIsDrawing] = useState(false);
   const [currentElement, setCurrentElement] = useState(null);
 
@@ -211,10 +219,6 @@ const Whiteboard = () => {
   );
 
   useEffect(() => {
-    loadBoard();
-  }, [id, inviteToken]);
-
-  useEffect(() => {
     if (loading || !boardId || !token) return undefined;
 
     const socket = io("http://localhost:9090", { auth: { token } });
@@ -237,11 +241,17 @@ const Whiteboard = () => {
         delete nextDrawings[socketId];
         return nextDrawings;
       });
-      if (element) {
-        setElements((current) => current.some((item) => item.id === element.id)
-          ? current
-          : [...current, element]);
+      if (element && !elementsRef.current.some((item) => item.id === element.id)) {
+        const next = [...elementsRef.current, element];
+        elementsRef.current = next;
+        setElements(next);
       }
+    });
+    socket.on("drawing:update", (element) => {
+      if (!element || typeof element.id !== "string") return;
+      const next = elementsRef.current.map((item) => item.id === element.id ? element : item);
+      elementsRef.current = next;
+      setElements(next);
     });
     socket.on("drawing:cancel", (socketId) => {
       setRemoteDrawings((drawings) => {
@@ -249,6 +259,47 @@ const Whiteboard = () => {
         delete nextDrawings[socketId];
         return nextDrawings;
       });
+    });
+    socket.on("drawing:delete", (elementIds) => {
+      if (!Array.isArray(elementIds)) return;
+      const removedIds = new Set(elementIds);
+      const next = elementsRef.current.filter((element) => !removedIds.has(element.id));
+      elementsRef.current = next;
+      setElements(next);
+    });
+    socket.on("sticky-note:preview", (preview) => {
+      if (!preview || preview.socketId === socket.id || typeof preview.id !== "string") return;
+      const next = stickyNotesRef.current.map((note) =>
+        note.id === preview.id
+          ? { ...note, ...preview.changes, ...(stickyNoteChangesRef.current.get(note.id) || {}) }
+          : note
+      );
+      stickyNotesRef.current = next;
+      setStickyNotes(next);
+    });
+    socket.on("sticky-note:updated", ({ note }) => {
+      if (!note || typeof note.id !== "string") return;
+      const current = stickyNotesRef.current;
+      const exists = current.some((item) => item.id === note.id);
+      const pendingChanges = stickyNoteChangesRef.current.get(note.id) || {};
+      const mergedNote = { ...note, ...pendingChanges };
+      const next = exists
+        ? current.map((item) => item.id === note.id ? mergedNote : item)
+        : [...current, mergedNote];
+      stickyNotesRef.current = next;
+      setStickyNotes(next);
+      setSaveStatus("saved");
+    });
+    socket.on("sticky-note:deleted", ({ id: noteId }) => {
+      if (typeof noteId !== "string") return;
+      const timer = stickyNoteSaveTimersRef.current.get(noteId);
+      if (timer) window.clearTimeout(timer);
+      stickyNoteSaveTimersRef.current.delete(noteId);
+      stickyNoteChangesRef.current.delete(noteId);
+      const next = stickyNotesRef.current.filter((note) => note.id !== noteId);
+      stickyNotesRef.current = next;
+      setStickyNotes(next);
+      setSelectedStickyNoteId((selectedId) => selectedId === noteId ? null : selectedId);
     });
     socket.on("cursor:leave", (socketId) => {
       setRemoteCursors((cursors) => {
@@ -258,7 +309,14 @@ const Whiteboard = () => {
       });
     });
     socket.on("board:updated", (update) => {
-      setElements(update.elements || []);
+      if (Array.isArray(update.elements)) {
+        elementsRef.current = update.elements;
+        setElements(update.elements);
+      }
+      if (Array.isArray(update.stickyNotes)) {
+        stickyNotesRef.current = update.stickyNotes;
+        setStickyNotes(update.stickyNotes);
+      }
       if (update.title) setBoardTitle(update.title);
       setSaveStatus("saved");
     });
@@ -290,7 +348,7 @@ const Whiteboard = () => {
     };
   }, [boardId, loading, token, userId, navigate]);
 
-  const loadBoard = async () => {
+  const loadBoard = useCallback(async () => {
     try {
       setLoading(true);
 
@@ -303,6 +361,9 @@ const Whiteboard = () => {
         setBoard(data.board);
         setBoardTitle(data.board.title || "Untitled Board");
         setElements(data.board.elements || []);
+        elementsRef.current = data.board.elements || [];
+        setStickyNotes(Array.isArray(data.board.stickyNotes) ? data.board.stickyNotes : []);
+        stickyNotesRef.current = Array.isArray(data.board.stickyNotes) ? data.board.stickyNotes : [];
         const ownerId = data.board.owner?._id || data.board.owner;
         const currentMember = data.board.members?.find((member) =>
           String(member.user?._id || member.user) === String(userId)
@@ -321,7 +382,14 @@ const Whiteboard = () => {
     } finally {
       setLoading(false);
     }
-  };
+  }, [id, inviteToken, userId, navigate]);
+
+  useEffect(() => {
+    const loadTimer = window.setTimeout(() => {
+      void loadBoard();
+    }, 0);
+    return () => window.clearTimeout(loadTimer);
+  }, [loadBoard]);
 
   useEffect(() => {
     if (!loading) {
@@ -342,10 +410,14 @@ const Whiteboard = () => {
 
   useEffect(() => () => {
     if (copyStatusTimeoutRef.current) window.clearTimeout(copyStatusTimeoutRef.current);
+    if (saveTimeoutRef.current) window.clearTimeout(saveTimeoutRef.current);
+    stickyNoteSaveTimersRef.current.forEach((timer) => window.clearTimeout(timer));
+    stickyNotePreviewTimersRef.current.forEach(({ timer }) => window.clearTimeout(timer));
+    stickyNoteChangesRef.current.clear();
   }, []);
 
   const triggerAutoSave = useCallback(
-    (newElements, updatedTitle) => {
+    (updatedTitle) => {
       if (!canEdit) return;
       setSaveStatus("saving");
       if (saveTimeoutRef.current) clearTimeout(saveTimeoutRef.current);
@@ -353,11 +425,10 @@ const Whiteboard = () => {
       saveTimeoutRef.current = setTimeout(async () => {
         try {
           await saveBoardCanvas(id, {
-            elements: newElements,
             title: updatedTitle || boardTitle,
           });
           setSaveStatus("saved");
-        } catch (error) {
+        } catch {
           setSaveStatus("error");
         }
       }, 700);
@@ -367,8 +438,149 @@ const Whiteboard = () => {
 
   const commitElements = (newElements) => {
     if (!canEdit) return;
+    const currentElements = elementsRef.current;
+    const currentById = new Map(currentElements.map((element) => [element.id, element]));
+    const nextIds = new Set(newElements.map((element) => element.id));
+    newElements
+      .forEach((element) => {
+        const previous = currentById.get(element.id);
+        if (!previous) socketRef.current?.emit("drawing:finish", element);
+        else if (JSON.stringify(previous) !== JSON.stringify(element)) {
+          socketRef.current?.emit("drawing:update", element);
+        }
+      });
+    const removedIds = currentElements
+      .filter((element) => !nextIds.has(element.id))
+      .map((element) => element.id);
+    if (removedIds.length) socketRef.current?.emit("drawing:delete", removedIds);
+    elementsRef.current = newElements;
     setElements(newElements);
-    triggerAutoSave(newElements);
+  };
+
+  const commitStickyNotes = (newNotes) => {
+    if (!canEdit) return;
+    stickyNotesRef.current = newNotes;
+    setStickyNotes(newNotes);
+  };
+
+  const saveStickyNote = (noteId) => {
+    if (!canEdit || !noteId) return;
+    const existingTimer = stickyNoteSaveTimersRef.current.get(noteId);
+    if (existingTimer) window.clearTimeout(existingTimer);
+    setSaveStatus("saving");
+    const timer = window.setTimeout(() => {
+      const changes = stickyNoteChangesRef.current.get(noteId);
+      if (changes && Object.keys(changes).length > 0) {
+        socketRef.current?.emit("sticky-note:save", { action: "patch", id: noteId, changes });
+        stickyNoteChangesRef.current.delete(noteId);
+      }
+      stickyNoteSaveTimersRef.current.delete(noteId);
+    }, 500);
+    stickyNoteSaveTimersRef.current.set(noteId, timer);
+  };
+
+  const updateStickyNote = (noteId, changes) => {
+    if (!canEdit) return;
+    const current = stickyNotesRef.current;
+    const note = current.find((item) => item.id === noteId);
+    if (!note) return;
+    const nextNote = { ...note, ...changes };
+    const nextNotes = current.map((item) => item.id === noteId ? nextNote : item);
+    stickyNotesRef.current = nextNotes;
+    setStickyNotes(nextNotes);
+    stickyNoteChangesRef.current.set(noteId, {
+      ...(stickyNoteChangesRef.current.get(noteId) || {}),
+      ...changes,
+    });
+
+    const now = performance.now();
+    const pendingPreview = stickyNotePreviewTimersRef.current.get(noteId);
+    if (!pendingPreview || now - pendingPreview.lastSent >= 33) {
+      if (pendingPreview?.timer) window.clearTimeout(pendingPreview.timer);
+      socketRef.current?.emit("sticky-note:preview", { id: noteId, changes });
+      stickyNotePreviewTimersRef.current.set(noteId, { lastSent: now, timer: null, changes: {} });
+    } else {
+      if (pendingPreview.timer) window.clearTimeout(pendingPreview.timer);
+      const accumulatedChanges = { ...pendingPreview.changes, ...changes };
+      const timer = window.setTimeout(() => {
+        socketRef.current?.emit("sticky-note:preview", { id: noteId, changes: accumulatedChanges });
+        stickyNotePreviewTimersRef.current.set(noteId, { lastSent: performance.now(), timer: null, changes: {} });
+      }, Math.max(0, 33 - (now - pendingPreview.lastSent)));
+      stickyNotePreviewTimersRef.current.set(noteId, { ...pendingPreview, changes: accumulatedChanges, timer });
+    }
+    saveStickyNote(noteId);
+  };
+
+  const endStickyNoteInteraction = (noteId) => {
+    const pendingPreview = stickyNotePreviewTimersRef.current.get(noteId);
+    if (pendingPreview?.timer) window.clearTimeout(pendingPreview.timer);
+    stickyNotePreviewTimersRef.current.delete(noteId);
+    socketRef.current?.emit("sticky-note:preview:end", noteId);
+    const saveTimer = stickyNoteSaveTimersRef.current.get(noteId);
+    if (saveTimer) window.clearTimeout(saveTimer);
+    stickyNoteSaveTimersRef.current.delete(noteId);
+    const changes = stickyNoteChangesRef.current.get(noteId);
+    if (changes && Object.keys(changes).length > 0) {
+      socketRef.current?.emit("sticky-note:save", { action: "patch", id: noteId, changes });
+      stickyNoteChangesRef.current.delete(noteId);
+    }
+  };
+
+  const createStickyNote = () => {
+    if (!canEdit) return;
+    const currentNotes = stickyNotesRef.current;
+    const highestZ = currentNotes.reduce((highest, note) => Math.max(highest, note.zIndex || 0), 0);
+    const offset = (currentNotes.length % 8) * 22;
+    const note = {
+      id: globalThis.crypto.randomUUID(),
+      text: "",
+      backgroundColor: "#fff1a8",
+      opacity: 100,
+      shape: "rounded",
+      x: (window.innerWidth / 2 - pan.x) / zoom - 135 + offset,
+      y: (window.innerHeight / 2 - pan.y) / zoom - 115 + offset,
+      width: 270,
+      height: 230,
+      fontSize: 16,
+      bold: false,
+      italic: false,
+      underline: false,
+      align: "left",
+      textColor: "#27231b",
+      zIndex: highestZ + 1,
+      minimized: false,
+      closed: false,
+    };
+    commitStickyNotes([...currentNotes, note]);
+    socketRef.current?.emit("sticky-note:save", { action: "upsert", note });
+    setSelectedStickyNoteId(note.id);
+    setActiveTool("pan");
+  };
+
+  const duplicateStickyNote = (source) => {
+    const highestZ = stickyNotesRef.current.reduce((highest, note) => Math.max(highest, note.zIndex || 0), 0);
+    const copy = {
+      ...source,
+      id: globalThis.crypto.randomUUID(),
+      x: source.x + 28,
+      y: source.y + 28,
+      zIndex: highestZ + 1,
+      minimized: false,
+      closed: false,
+    };
+    commitStickyNotes([...stickyNotesRef.current, copy]);
+    socketRef.current?.emit("sticky-note:save", { action: "upsert", note: copy });
+    setSelectedStickyNoteId(copy.id);
+  };
+
+  const deleteStickyNote = (noteId) => {
+    commitStickyNotes(stickyNotesRef.current.filter((note) => note.id !== noteId));
+    const timer = stickyNoteSaveTimersRef.current.get(noteId);
+    if (timer) window.clearTimeout(timer);
+    stickyNoteSaveTimersRef.current.delete(noteId);
+    stickyNoteChangesRef.current.delete(noteId);
+    socketRef.current?.emit("sticky-note:save", { action: "delete", id: noteId });
+    setSelectedStickyNoteId((selectedId) => selectedId === noteId ? null : selectedId);
   };
 
   const handleClearCanvas = () => {
@@ -548,7 +760,7 @@ const Whiteboard = () => {
 
     if (activeTool === "pen") {
       const newEl = {
-        id: Date.now().toString(),
+        id: globalThis.crypto.randomUUID(),
         type: "pen",
         points: [{ x, y }],
         color: selectedColor,
@@ -559,7 +771,7 @@ const Whiteboard = () => {
       socketRef.current?.emit("drawing:preview", newEl);
     } else if (["rectangle", "circle", "line", "arrow"].includes(activeTool)) {
       const newEl = {
-        id: Date.now().toString(),
+        id: globalThis.crypto.randomUUID(),
         type: activeTool,
         startX: x,
         startY: y,
@@ -657,7 +869,7 @@ const Whiteboard = () => {
         commitElements([...elements, currentElement]);
         shouldCommit = true;
       }
-      socketRef.current?.emit(shouldCommit ? "drawing:finish" : "drawing:cancel", currentElement);
+      if (!shouldCommit) socketRef.current?.emit("drawing:cancel", currentElement);
       setCurrentElement(null);
     }
   };
@@ -697,7 +909,7 @@ const Whiteboard = () => {
     }
     if (textInput.text.trim()) {
       const newTextElement = {
-        id: Date.now().toString(),
+        id: globalThis.crypto.randomUUID(),
         type: "text",
         x: textInput.x,
         y: textInput.y,
@@ -714,7 +926,7 @@ const Whiteboard = () => {
     e.preventDefault();
     if (!canEdit) return;
     setIsEditingTitle(false);
-    triggerAutoSave(elements, boardTitle.trim() || "Untitled Board");
+    triggerAutoSave(boardTitle.trim() || "Untitled Board");
   };
 
   const resetView = () => {
@@ -917,23 +1129,6 @@ const Whiteboard = () => {
 
         <div className="flex items-center gap-2 glass-panel px-3 py-2 rounded-2xl shadow-xl pointer-events-auto border border-outline-variant/60">
           <button
-            disabled
-            className="p-1.5 rounded-xl opacity-35 text-on-surface-variant cursor-not-allowed"
-            title="Undo (Upcoming feature)"
-          >
-            <span className="material-symbols-outlined text-[20px]">undo</span>
-          </button>
-          <button
-            disabled
-            className="p-1.5 rounded-xl opacity-35 text-on-surface-variant cursor-not-allowed"
-            title="Redo (Upcoming feature)"
-          >
-            <span className="material-symbols-outlined text-[20px]">redo</span>
-          </button>
-
-          <div className="h-4 w-px bg-outline-variant/50"></div>
-
-          <button
             onClick={handleClearCanvas}
             disabled={!canEdit}
             className="p-1.5 rounded-xl hover:bg-surface-variant text-error hover:bg-error-container/20 transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
@@ -954,6 +1149,17 @@ const Whiteboard = () => {
       </header>
 
       <div className="absolute left-4 top-1/2 -translate-y-1/2 z-40 flex flex-col gap-2 glass-panel p-2 rounded-2xl shadow-2xl border border-outline-variant/60">
+        <button
+          type="button"
+          onClick={createStickyNote}
+          disabled={!canEdit}
+          className="w-11 h-11 rounded-xl flex items-center justify-center bg-primary-container text-on-primary-container shadow-md transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+          title={canEdit ? "Create a sticky note" : "View-only access"}
+          aria-label="Create sticky note"
+        >
+          <span className="material-symbols-outlined text-[22px]" aria-hidden="true">note_add</span>
+        </button>
+        <div className="h-px mx-1 bg-outline-variant/60" />
         {[
           { id: "pan", icon: "pan_tool", label: "Pan Canvas (Hold Space)" },
           { id: "pen", icon: "draw", label: "Freehand Pen" },
@@ -1103,6 +1309,29 @@ const Whiteboard = () => {
         onMouseUp={handleMouseUp}
         onMouseLeave={handleCanvasLeave}
         className={`absolute inset-0 w-full h-full block ${cursorClass}`}
+      />
+      <StickyNotes
+        notes={stickyNotes}
+        canEdit={canEdit}
+        pan={pan}
+        zoom={zoom}
+        selectedNoteId={selectedStickyNoteId}
+        onSelect={setSelectedStickyNoteId}
+        onUpdate={updateStickyNote}
+        onDuplicate={duplicateStickyNote}
+        onClose={(noteId) => updateStickyNote(noteId, { closed: true })}
+        onDelete={deleteStickyNote}
+        onInteractionEnd={endStickyNoteInteraction}
+        onCursorMove={(clientX, clientY) => {
+          socketRef.current?.emit("cursor:move", {
+            x: (clientX - pan.x) / zoom,
+            y: (clientY - pan.y) / zoom,
+          });
+        }}
+        onRestore={(noteId) => {
+          updateStickyNote(noteId, { closed: false });
+          setSelectedStickyNoteId(noteId);
+        }}
       />
     </div>
   );

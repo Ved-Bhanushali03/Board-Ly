@@ -169,6 +169,9 @@ io.on("connection", (socket) => {
         cursorColorsByRoom.get(previousRoom)?.delete(socket.id);
         socket.leave(previousRoom);
       }
+      socket.data.cursor = null;
+      socket.data.preview = null;
+      socket.data.notePreview = null;
 
       const room = `board:${board._id}`;
       const activeSockets = await io.in(room).fetchSockets();
@@ -197,6 +200,9 @@ io.on("connection", (socket) => {
             socketId: existingSocket.id,
             element: existingSocket.data.preview,
           });
+        }
+        if (existingSocket.id !== socket.id && existingSocket.data.notePreview) {
+          socket.emit("sticky-note:preview", existingSocket.data.notePreview);
         }
       }
     } catch (error) {
@@ -237,10 +243,163 @@ io.on("connection", (socket) => {
   socket.on("drawing:finish", (element) => {
     if (!socket.data.boardId || !["owner", "editor"].includes(socket.data.boardRole) || !isValidDrawing(element)) return;
     socket.data.preview = null;
-    socket.to(`board:${socket.data.boardId}`).emit("drawing:finish", {
-      socketId: socket.id,
-      element,
+    const boardId = socket.data.boardId;
+    socket.data.drawingSaveQueue = (socket.data.drawingSaveQueue || Promise.resolve()).then(async () => {
+      try {
+        const result = await Board.updateOne(
+          { _id: boardId, "elements.id": { $ne: element.id } },
+          { $push: { elements: element } }
+        );
+        if (result.modifiedCount) {
+          socket.to(`board:${boardId}`).emit("drawing:finish", {
+            socketId: socket.id,
+            element,
+          });
+        } else if (!result.matchedCount) {
+          socket.emit("board:error", "Unable to save drawing.");
+        }
+      } catch (error) {
+        socket.emit("board:error", "Unable to save drawing.");
+      }
     });
+  });
+
+  socket.on("drawing:update", (element) => {
+    if (!socket.data.boardId || !["owner", "editor"].includes(socket.data.boardRole) || !isValidDrawing(element)) return;
+    const boardId = socket.data.boardId;
+    socket.data.drawingSaveQueue = (socket.data.drawingSaveQueue || Promise.resolve()).then(async () => {
+      try {
+        const result = await Board.updateOne(
+          { _id: boardId, "elements.id": element.id },
+          { $set: { "elements.$": element } }
+        );
+        if (result.modifiedCount) {
+          socket.to(`board:${boardId}`).emit("drawing:update", element);
+        } else if (!result.matchedCount) {
+          socket.emit("board:error", "Unable to update drawing.");
+        }
+      } catch (error) {
+        socket.emit("board:error", "Unable to update drawing.");
+      }
+    });
+  });
+
+  socket.on("drawing:delete", (elementIds) => {
+    if (!socket.data.boardId || !["owner", "editor"].includes(socket.data.boardRole)
+      || !Array.isArray(elementIds) || elementIds.length > 25000
+      || !elementIds.every((elementId) => typeof elementId === "string" && elementId.length > 0 && elementId.length <= 100)) return;
+    const uniqueIds = [...new Set(elementIds)];
+    if (uniqueIds.length === 0) return;
+    const boardId = socket.data.boardId;
+    socket.data.drawingSaveQueue = (socket.data.drawingSaveQueue || Promise.resolve()).then(async () => {
+      try {
+        const result = await Board.updateOne(
+          { _id: boardId },
+          { $pull: { elements: { id: { $in: uniqueIds } } } }
+        );
+        if (result.modifiedCount) socket.to(`board:${boardId}`).emit("drawing:delete", uniqueIds);
+        else if (!result.matchedCount) socket.emit("board:error", "Unable to delete drawing.");
+      } catch (error) {
+        socket.emit("board:error", "Unable to delete drawing.");
+      }
+    });
+  });
+
+  socket.on("sticky-note:preview", (payload) => {
+    if (!socket.data.boardId || !["owner", "editor"].includes(socket.data.boardRole)
+      || !isValidNotePreview(payload)) return;
+    const now = Date.now();
+    if (now - (socket.data.lastNotePreviewAt || 0) < 30) return;
+    socket.data.lastNotePreviewAt = now;
+    const preview = {
+      socketId: socket.id,
+      name: socket.data.user.name,
+      color: socket.data.cursorColor,
+      id: payload.id,
+      changes: payload.changes,
+    };
+    socket.data.notePreview = preview;
+    socket.to(`board:${socket.data.boardId}`).emit("sticky-note:preview", preview);
+  });
+
+  socket.on("sticky-note:save", (payload) => {
+    if (!socket.data.boardId || !["owner", "editor"].includes(socket.data.boardRole)
+      || !payload || typeof payload !== "object") return;
+    const { action, note, id: noteId } = payload;
+    const boardId = socket.data.boardId;
+    socket.data.noteSaveQueue = (socket.data.noteSaveQueue || Promise.resolve()).then(async () => {
+      try {
+        if (action === "delete" && typeof noteId === "string" && noteId.length > 0 && noteId.length <= 100) {
+          const result = await Board.findByIdAndUpdate(
+            boardId,
+            { $pull: { stickyNotes: { id: noteId } } },
+            { new: true, projection: { _id: 1 } }
+          );
+          if (result) socket.to(`board:${boardId}`).emit("sticky-note:deleted", { id: noteId });
+          return;
+        }
+
+        let board;
+        if (action === "patch" && typeof noteId === "string" && isValidNotePreview({ id: noteId, changes: payload.changes })) {
+          const updates = Object.fromEntries(Object.entries(payload.changes)
+            .map(([field, value]) => [`stickyNotes.$.${field}`, value]));
+          board = await Board.findOneAndUpdate(
+            { _id: boardId, "stickyNotes.id": noteId },
+            { $set: updates },
+            { new: true, projection: { stickyNotes: 1 } }
+          );
+          if (!board) return;
+          const updatedNote = board.stickyNotes.find((item) => item.id === noteId);
+          socket.data.notePreview = null;
+          io.to(`board:${boardId}`).emit("sticky-note:updated", {
+            id: noteId,
+            note: updatedNote,
+            socketId: socket.id,
+            name: socket.data.user.name,
+            color: socket.data.cursorColor,
+          });
+          return;
+        }
+        if (action !== "upsert" || !isValidStickyNote(note)) return;
+
+        board = await Board.findOneAndUpdate(
+          {
+            _id: boardId,
+            "stickyNotes.id": { $ne: note.id },
+            $expr: { $lt: [{ $size: "$stickyNotes" }, 100] },
+          },
+          { $push: { stickyNotes: note } },
+          { new: true, projection: { stickyNotes: 1 } }
+        );
+        if (!board) {
+          board = await Board.findOneAndUpdate(
+            { _id: boardId, "stickyNotes.id": note.id },
+            { $set: { "stickyNotes.$": note } },
+            { new: true, projection: { stickyNotes: 1 } }
+          );
+        }
+        if (!board) {
+          socket.emit("board:error", "Unable to save sticky note.");
+          return;
+        }
+
+        socket.data.notePreview = null;
+        io.to(`board:${boardId}`).emit("sticky-note:updated", {
+          id: note.id,
+          note,
+          socketId: socket.id,
+          name: socket.data.user.name,
+          color: socket.data.cursorColor,
+        });
+      } catch (error) {
+        socket.emit("board:error", "Unable to save sticky note.");
+      }
+    });
+  });
+
+  socket.on("sticky-note:preview:end", (noteId) => {
+    if (!socket.data.boardId || typeof noteId !== "string") return;
+    if (socket.data.notePreview?.id === noteId) socket.data.notePreview = null;
   });
 
   socket.on("drawing:cancel", () => {
@@ -281,7 +440,7 @@ function getAvailableCursorColor(usedColors) {
 }
 
 function isValidDrawing(element) {
-  const supportedTypes = ["pen", "rectangle", "circle", "line", "arrow"];
+  const supportedTypes = ["pen", "text", "rectangle", "circle", "line", "arrow"];
   if (!element || typeof element !== "object" || !supportedTypes.includes(element.type)) return false;
   if (typeof element.id !== "string" || element.id.length > 100) return false;
   if (typeof element.color !== "string" || !/^#(?:[\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i.test(element.color)) return false;
@@ -294,9 +453,59 @@ function isValidDrawing(element) {
       && element.points.every((point) => Number.isFinite(point?.x) && Number.isFinite(point?.y)
         && Math.abs(point.x) <= 10000000 && Math.abs(point.y) <= 10000000);
   }
+  if (element.type === "text") {
+    return typeof element.text === "string"
+      && element.text.length <= 10000
+      && [element.x, element.y].every((value) => Number.isFinite(value) && Math.abs(value) <= 10000000);
+  }
 
   return [element.x, element.y, element.width, element.height].every(Number.isFinite)
     && [element.x, element.y, element.width, element.height].every((value) => Math.abs(value) <= 10000000);
+}
+
+function isValidStickyNote(note) {
+  const shapes = ["rectangle", "rounded", "circle", "oval", "square", "card"];
+  return !!note
+    && typeof note === "object"
+    && !Array.isArray(note)
+    && typeof note.id === "string"
+    && note.id.length > 0
+    && note.id.length <= 100
+    && typeof note.text === "string"
+    && note.text.length <= 10000
+    && /^#[\da-f]{6}$/i.test(note.backgroundColor || "")
+    && /^#[\da-f]{6}$/i.test(note.textColor || "")
+    && Number.isFinite(note.opacity) && note.opacity >= 0 && note.opacity <= 100
+    && shapes.includes(note.shape)
+    && [note.x, note.y].every((value) => Number.isFinite(value) && Math.abs(value) <= 10000000)
+    && Number.isFinite(note.width) && note.width >= 120 && note.width <= 1000
+    && Number.isFinite(note.height) && note.height >= 120 && note.height <= 1000
+    && Number.isFinite(note.fontSize) && note.fontSize >= 10 && note.fontSize <= 48
+    && [note.bold, note.italic, note.underline, note.minimized, note.closed].every((value) => typeof value === "boolean")
+    && ["left", "center", "right"].includes(note.align)
+    && Number.isFinite(note.zIndex) && Math.abs(note.zIndex) <= 1000000;
+}
+
+function isValidNotePreview(payload) {
+  if (!payload || typeof payload !== "object" || Array.isArray(payload)
+    || typeof payload.id !== "string" || payload.id.length === 0 || payload.id.length > 100
+    || !payload.changes || typeof payload.changes !== "object" || Array.isArray(payload.changes)) return false;
+  const allowedFields = new Set([
+    "x", "y", "width", "height", "text", "backgroundColor", "opacity", "shape",
+    "fontSize", "bold", "italic", "underline", "align", "textColor", "zIndex", "minimized", "closed",
+  ]);
+  return Object.entries(payload.changes).every(([field, value]) => {
+    if (!allowedFields.has(field)) return false;
+    if (field === "text") return typeof value === "string" && value.length <= 10000;
+    if (field === "backgroundColor" || field === "textColor") return /^#[\da-f]{6}$/i.test(value || "");
+    if (field === "shape") return ["rectangle", "rounded", "circle", "oval", "square", "card"].includes(value);
+    if (field === "align") return ["left", "center", "right"].includes(value);
+    if (["bold", "italic", "underline", "minimized", "closed"].includes(field)) return typeof value === "boolean";
+    if (field === "opacity") return Number.isFinite(value) && value >= 0 && value <= 100;
+    if (field === "fontSize") return Number.isFinite(value) && value >= 10 && value <= 48;
+    if (field === "width" || field === "height") return Number.isFinite(value) && value >= 120 && value <= 1000;
+    return Number.isFinite(value) && Math.abs(value) <= 10000000;
+  });
 }
 
 const PORT = process.env.PORT || 9090;
