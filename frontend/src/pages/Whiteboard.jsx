@@ -30,6 +30,19 @@ const STROKE_SIZES = [
   { label: "Heavy", size: 14 },
 ];
 
+// Each text label on the canvas can be rendered in one of these. "preview"
+// is just a sample glyph shown on the picker button in its own font, so
+// picking a font looks like what you're about to place.
+const FONT_FAMILIES = [
+  { label: "Geist", value: "Geist, Inter, sans-serif", preview: "Aa" },
+  { label: "Inter", value: "Inter, sans-serif", preview: "Aa" },
+  { label: "Handwritten", value: "'Caveat', cursive", preview: "Aa" },
+  { label: "Mono", value: "'JetBrains Mono', monospace", preview: "Aa" },
+  { label: "Serif", value: "'Lora', serif", preview: "Aa" },
+  { label: "Display", value: "'Bebas Neue', sans-serif", preview: "Aa" },
+];
+const DEFAULT_FONT_FAMILY = FONT_FAMILIES[0].value;
+
 const GRID_SIZE = 28;
 
 const Whiteboard = () => {
@@ -60,6 +73,7 @@ const Whiteboard = () => {
   const [activeTool, setActiveTool] = useState("pen");
   const [selectedColor, setSelectedColor] = useState("#ffffff");
   const [strokeWidth, setStrokeWidth] = useState(4);
+  const [selectedFont, setSelectedFont] = useState(DEFAULT_FONT_FAMILY);
 
   const [elements, setElements] = useState([]);
   const [stickyNotes, setStickyNotes] = useState([]);
@@ -208,7 +222,7 @@ const Whiteboard = () => {
           ctx.closePath();
           ctx.fill();
         } else if (el.type === "text") {
-          ctx.font = `${Math.max(16, (el.strokeWidth || 4) * 4)}px Geist, Inter, sans-serif`;
+          ctx.font = `${Math.max(16, (el.strokeWidth || 4) * 4)}px ${el.fontFamily || DEFAULT_FONT_FAMILY}`;
           ctx.fillText(el.text, el.x, el.y);
         }
 
@@ -916,6 +930,7 @@ const Whiteboard = () => {
         text: textInput.text.trim(),
         color: selectedColor,
         strokeWidth,
+        fontFamily: selectedFont,
       };
       commitElements([...elements, newTextElement]);
     }
@@ -1224,6 +1239,30 @@ const Whiteboard = () => {
               </button>
             ))}
           </div>
+
+          {activeTool === "text" && (
+            <>
+              <div className="h-5 w-px bg-outline-variant/50"></div>
+
+              <div className="flex items-center gap-1.5">
+                {FONT_FAMILIES.map((font) => (
+                  <button
+                    key={font.value}
+                    onClick={() => setSelectedFont(font.value)}
+                    style={{ fontFamily: font.value }}
+                    className={`w-9 h-9 rounded-lg flex items-center justify-center text-base transition-all cursor-pointer ${
+                      selectedFont === font.value
+                        ? "bg-surface-container-highest text-primary border border-primary/50 shadow-xs scale-105"
+                        : "text-on-surface border border-transparent hover:bg-surface-variant hover:text-on-surface"
+                    }`}
+                    title={font.label}
+                  >
+                    {font.preview}
+                  </button>
+                ))}
+              </div>
+            </>
+          )}
         </div>
       )}
 
@@ -1269,8 +1308,9 @@ const Whiteboard = () => {
             top: `${(textInput.screenY || worldToScreen(textInput.x, textInput.y).y) - 12}px`,
             color: selectedColor,
             fontSize: `${Math.max(16, strokeWidth * 4 * zoom)}px`,
+            fontFamily: selectedFont,
           }}
-          className="z-50 bg-surface-container-high/95 border border-primary px-3 py-1.5 rounded-md text-on-surface font-headline-md focus:outline-none shadow-2xl min-w-[160px]"
+          className="z-50 bg-surface-container-high/95 border border-primary px-3 py-1.5 rounded-md text-on-surface focus:outline-none shadow-2xl min-w-[160px]"
         />
       )}
 
