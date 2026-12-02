@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useCallback } from "react";
 import { useNavigate } from "react-router-dom";
 import { useAuth } from "../context/AuthContext";
 import { fetchUserBoards, createNewBoard, removeBoard, joinBoardByInvite } from "../services/boardService";
@@ -47,6 +47,10 @@ const Dashboard = () => {
 
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [activeBoardMenu, setActiveBoardMenu] = useState(null);
+
+  // Which slice of the board list we're showing: everything, boards the
+  // user created, or boards someone else invited them into.
+  const [activeFilter, setActiveFilter] = useState("all");
 
   useEffect(() => {
     loadBoards();
@@ -134,15 +138,43 @@ const Dashboard = () => {
     }
   };
 
+  // A board is "owned" when its populated owner matches the signed-in user.
+  // Login/register responses key the user as `id`, not `_id`, so we compare
+  // against that.
+  const isOwnedByMe = useCallback((board) => board.owner?._id === user?.id, [user?.id]);
+
+  const boardTabs = useMemo(
+    () => [
+      { key: "all", label: "All Whiteboards", count: boards.length },
+      { key: "owned", label: "Owned by Me", count: boards.filter(isOwnedByMe).length },
+      { key: "shared", label: "Shared with Me", count: boards.filter((b) => !isOwnedByMe(b)).length },
+    ],
+    [boards, isOwnedByMe]
+  );
+
   const filteredBoards = useMemo(() => {
-    if (!searchQuery.trim()) return boards;
-    const query = searchQuery.toLowerCase().trim();
-    return boards.filter(
-      (b) =>
-        b.title.toLowerCase().includes(query) ||
-        (b.description && b.description.toLowerCase().includes(query))
-    );
-  }, [boards, searchQuery]);
+    let result = boards;
+
+    if (activeFilter === "owned") {
+      result = result.filter(isOwnedByMe);
+    } else if (activeFilter === "shared") {
+      result = result.filter((b) => !isOwnedByMe(b));
+    }
+
+    if (searchQuery.trim()) {
+      const query = searchQuery.toLowerCase().trim();
+      result = result.filter(
+        (b) =>
+          b.title.toLowerCase().includes(query) ||
+          (b.description && b.description.toLowerCase().includes(query))
+      );
+    }
+
+    return result;
+  }, [boards, searchQuery, activeFilter, isOwnedByMe]);
+
+  const sectionHeading =
+    activeFilter === "owned" ? "Owned by Me" : activeFilter === "shared" ? "Shared with Me" : "My Whiteboards";
 
   const userInitials = useMemo(() => {
     if (!user?.name) return "U";
@@ -324,9 +356,34 @@ const Dashboard = () => {
           )}
 
           <section className="flex flex-col gap-lg">
+            <div className="flex items-center gap-2 p-1 bg-surface-container-high/60 border border-outline-variant/40 rounded-xl w-fit overflow-x-auto max-w-full">
+              {boardTabs.map((tab) => (
+                <button
+                  key={tab.key}
+                  onClick={() => setActiveFilter(tab.key)}
+                  className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg text-sm font-medium whitespace-nowrap transition-colors cursor-pointer ${
+                    activeFilter === tab.key
+                      ? "bg-primary-container text-on-primary-container shadow-sm"
+                      : "text-on-surface-variant hover:text-on-surface hover:bg-surface-variant/40"
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  <span
+                    className={`text-[11px] px-1.5 py-0.5 rounded-full font-semibold ${
+                      activeFilter === tab.key
+                        ? "bg-on-primary-container/15 text-on-primary-container"
+                        : "bg-surface-container text-outline"
+                    }`}
+                  >
+                    {tab.count}
+                  </span>
+                </button>
+              ))}
+            </div>
+
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-3">
-                <h2 className="font-headline-lg text-headline-lg text-on-surface">My Whiteboards</h2>
+                <h2 className="font-headline-lg text-headline-lg text-on-surface">{sectionHeading}</h2>
                 <span className="px-2.5 py-0.5 rounded-full text-xs font-semibold bg-surface-container-high text-on-surface-variant border border-outline-variant/30">
                   {filteredBoards.length} {filteredBoards.length === 1 ? "board" : "boards"}
                 </span>
@@ -367,23 +424,43 @@ const Dashboard = () => {
             ) : filteredBoards.length === 0 ? (
               <div className="flex flex-col items-center justify-center p-12 border-2 border-dashed border-outline-variant/60 rounded-2xl text-center bg-surface-container/20">
                 <div className="w-16 h-16 rounded-2xl bg-primary-container/20 flex items-center justify-center mb-4 text-primary">
-                  <span className="material-symbols-outlined text-[32px]">draw</span>
+                  <span className="material-symbols-outlined text-[32px]">
+                    {searchQuery ? "search_off" : activeFilter === "shared" ? "group_add" : "draw"}
+                  </span>
                 </div>
                 <h3 className="font-headline-md text-lg text-on-surface font-semibold mb-2">
-                  {searchQuery ? "No whiteboards match your search" : "No whiteboards yet"}
+                  {searchQuery
+                    ? "No whiteboards match your search"
+                    : activeFilter === "shared"
+                    ? "No shared whiteboards yet"
+                    : activeFilter === "owned"
+                    ? "You haven't created a whiteboard yet"
+                    : "No whiteboards yet"}
                 </h3>
                 <p className="font-body-sm text-outline max-w-md mb-6">
                   {searchQuery
                     ? `We couldn't find any boards matching "${searchQuery}".`
+                    : activeFilter === "shared"
+                    ? "Boards other people invite you to will show up here. Ask a teammate for their invite link to join one."
                     : "Create a whiteboard to start freehand drawing, sketching shapes, and adding text."}
                 </p>
-                <button
-                  onClick={() => setIsModalOpen(true)}
-                  className="flex items-center gap-2 bg-primary-container text-on-primary-container px-5 py-2.5 rounded-xl font-semibold hover:glow-primary active:scale-95 transition-all shadow-md cursor-pointer"
-                >
-                  <span className="material-symbols-outlined text-[20px]">add</span>
-                  <span>Create First Whiteboard</span>
-                </button>
+                {activeFilter === "shared" && !searchQuery ? (
+                  <button
+                    onClick={() => setIsJoinModalOpen(true)}
+                    className="flex items-center gap-2 bg-primary-container text-on-primary-container px-5 py-2.5 rounded-xl font-semibold hover:glow-primary active:scale-95 transition-all shadow-md cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[20px]">group_add</span>
+                    <span>Join a Whiteboard</span>
+                  </button>
+                ) : !searchQuery ? (
+                  <button
+                    onClick={() => setIsModalOpen(true)}
+                    className="flex items-center gap-2 bg-primary-container text-on-primary-container px-5 py-2.5 rounded-xl font-semibold hover:glow-primary active:scale-95 transition-all shadow-md cursor-pointer"
+                  >
+                    <span className="material-symbols-outlined text-[20px]">add</span>
+                    <span>Create First Whiteboard</span>
+                  </button>
+                ) : null}
               </div>
             ) : (
               <div
@@ -393,20 +470,37 @@ const Dashboard = () => {
                     : "flex flex-col gap-md"
                 }
               >
-                <div
-                  onClick={() => setIsModalOpen(true)}
-                  className="group flex flex-col items-center justify-center border-2 border-dashed border-outline-variant/80 rounded-xl p-8 hover:border-primary hover:bg-surface-container/40 transition-all cursor-pointer min-h-[220px]"
-                >
-                  <div className="w-14 h-14 rounded-full bg-surface-container flex items-center justify-center mb-3 group-hover:bg-primary/20 group-hover:scale-110 transition-all">
-                    <span className="material-symbols-outlined text-3xl text-outline group-hover:text-primary transition-colors">
-                      add
-                    </span>
+                {activeFilter === "shared" ? (
+                  <div
+                    onClick={() => setIsJoinModalOpen(true)}
+                    className="group flex flex-col items-center justify-center border-2 border-dashed border-outline-variant/80 rounded-xl p-8 hover:border-primary hover:bg-surface-container/40 transition-all cursor-pointer min-h-[220px]"
+                  >
+                    <div className="w-14 h-14 rounded-full bg-surface-container flex items-center justify-center mb-3 group-hover:bg-primary/20 group-hover:scale-110 transition-all">
+                      <span className="material-symbols-outlined text-3xl text-outline group-hover:text-primary transition-colors">
+                        group_add
+                      </span>
+                    </div>
+                    <p className="font-headline-md text-sm font-semibold text-on-surface">
+                      Join Another Whiteboard
+                    </p>
+                    <p className="font-body-sm text-xs text-outline mt-1">Use an invite link or token</p>
                   </div>
-                  <p className="font-headline-md text-sm font-semibold text-on-surface">
-                    Create New Whiteboard
-                  </p>
-                  <p className="font-body-sm text-xs text-outline mt-1">Start with a blank canvas</p>
-                </div>
+                ) : (
+                  <div
+                    onClick={() => setIsModalOpen(true)}
+                    className="group flex flex-col items-center justify-center border-2 border-dashed border-outline-variant/80 rounded-xl p-8 hover:border-primary hover:bg-surface-container/40 transition-all cursor-pointer min-h-[220px]"
+                  >
+                    <div className="w-14 h-14 rounded-full bg-surface-container flex items-center justify-center mb-3 group-hover:bg-primary/20 group-hover:scale-110 transition-all">
+                      <span className="material-symbols-outlined text-3xl text-outline group-hover:text-primary transition-colors">
+                        add
+                      </span>
+                    </div>
+                    <p className="font-headline-md text-sm font-semibold text-on-surface">
+                      Create New Whiteboard
+                    </p>
+                    <p className="font-body-sm text-xs text-outline mt-1">Start with a blank canvas</p>
+                  </div>
+                )}
 
                 {filteredBoards.map((board, idx) => {
                   const gradientClass = gradients[idx % gradients.length];
@@ -428,6 +522,13 @@ const Dashboard = () => {
                           </span>
                         </div>
 
+                        {!isOwnedByMe(board) && (
+                          <div className="absolute top-3 right-3 bg-secondary-container/90 backdrop-blur-md px-2.5 py-1 rounded-md flex items-center gap-1.5">
+                            <span className="material-symbols-outlined text-[14px] text-on-secondary-container">group</span>
+                            <span className="text-xs font-semibold text-on-secondary-container">Shared</span>
+                          </div>
+                        )}
+
                         <div className="preview-overlay absolute inset-0 bg-primary/20 backdrop-blur-xs opacity-0 flex items-center justify-center transition-opacity duration-300">
                           <span className="bg-white text-black px-4 py-1.5 rounded-full font-semibold text-xs shadow-lg transform group-hover:scale-105 transition-transform">
                             Open Whiteboard
@@ -441,33 +542,41 @@ const Dashboard = () => {
                             <h3 className="font-headline-md text-base font-semibold text-on-surface truncate">
                               {board.title}
                             </h3>
-                            <div className="relative">
-                              <button
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setActiveBoardMenu(activeBoardMenu === board._id ? null : board._id);
-                                }}
-                                className="p-1 rounded-md text-outline hover:text-on-surface hover:bg-surface-variant/50 transition-colors"
-                              >
-                                <span className="material-symbols-outlined text-[20px]">more_horiz</span>
-                              </button>
-
-                              {activeBoardMenu === board._id && (
-                                <div
-                                  className="absolute right-0 bottom-full mb-1 w-36 rounded-lg glass-panel border border-outline-variant shadow-xl py-1 z-30"
-                                  onClick={(e) => e.stopPropagation()}
+                            {isOwnedByMe(board) && (
+                              <div className="relative">
+                                <button
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setActiveBoardMenu(activeBoardMenu === board._id ? null : board._id);
+                                  }}
+                                  className="p-1 rounded-md text-outline hover:text-on-surface hover:bg-surface-variant/50 transition-colors"
                                 >
-                                  <button
-                                    onClick={(e) => handleDeleteBoard(e, board._id)}
-                                    className="w-full text-left px-3 py-1.5 text-xs text-error hover:bg-surface-variant/50 flex items-center gap-2"
+                                  <span className="material-symbols-outlined text-[20px]">more_horiz</span>
+                                </button>
+
+                                {activeBoardMenu === board._id && (
+                                  <div
+                                    className="absolute right-0 bottom-full mb-1 w-36 rounded-lg glass-panel border border-outline-variant shadow-xl py-1 z-30"
+                                    onClick={(e) => e.stopPropagation()}
                                   >
-                                    <span className="material-symbols-outlined text-[16px]">delete</span>
-                                    Delete
-                                  </button>
-                                </div>
-                              )}
-                            </div>
+                                    <button
+                                      onClick={(e) => handleDeleteBoard(e, board._id)}
+                                      className="w-full text-left px-3 py-1.5 text-xs text-error hover:bg-surface-variant/50 flex items-center gap-2"
+                                    >
+                                      <span className="material-symbols-outlined text-[16px]">delete</span>
+                                      Delete
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            )}
                           </div>
+
+                          {!isOwnedByMe(board) && (
+                            <p className="font-body-sm text-xs text-outline mt-0.5">
+                              Shared by {board.owner?.name || "another user"}
+                            </p>
+                          )}
 
                           {board.description && (
                             <p className="font-body-sm text-xs text-outline line-clamp-1 mt-0.5">

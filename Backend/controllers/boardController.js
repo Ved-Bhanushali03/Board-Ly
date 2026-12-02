@@ -5,6 +5,18 @@ const isBoardOwner = (board, userId) => board.owner.toString() === userId.toStri
 const hashInviteToken = (token) => crypto.createHash("sha256").update(token).digest("hex");
 const boardIdPattern = /^[0-9a-fA-F]{24}$/;
 
+// Mirrors the FONT_FAMILIES list on the frontend (Whiteboard.jsx). Kept as an
+// allowlist rather than a free-text field so a saved text element can only
+// ever reference a font we actually ship, never an arbitrary CSS value.
+const ALLOWED_TEXT_FONTS = [
+  "Geist, Inter, sans-serif",
+  "Inter, sans-serif",
+  "'Caveat', cursive",
+  "'JetBrains Mono', monospace",
+  "'Lora', serif",
+  "'Bebas Neue', sans-serif",
+];
+
 const normalizeBoardMembers = (members) => {
   const uniqueMembers = new Map();
   members.forEach((member) => {
@@ -448,7 +460,8 @@ function isValidCanvas(elements) {
         && Number.isFinite(element.x)
         && Number.isFinite(element.y)
         && Math.abs(element.x) <= 10000000
-        && Math.abs(element.y) <= 10000000;
+        && Math.abs(element.y) <= 10000000
+        && (element.fontFamily === undefined || ALLOWED_TEXT_FONTS.includes(element.fontFamily));
     }
     return ["rectangle", "circle", "line", "arrow"].includes(element.type)
       && [element.x, element.y, element.width, element.height].every(Number.isFinite)
