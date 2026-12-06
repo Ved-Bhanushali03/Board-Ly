@@ -423,7 +423,8 @@ function isValidStickyNotes(notes) {
     if (typeof note.id !== "string" || !note.id.length || note.id.length > 100 || ids.has(note.id)) return false;
     ids.add(note.id);
 
-    return typeof note.text === "string"
+    return (note.title === undefined || (typeof note.title === "string" && note.title.length <= 200))
+      && typeof note.text === "string"
       && note.text.length <= 10000
       && isHexColor(note.backgroundColor)
       && isHexColor(note.textColor)
@@ -461,6 +462,7 @@ function isValidCanvas(elements) {
         && Number.isFinite(element.y)
         && Math.abs(element.x) <= 10000000
         && Math.abs(element.y) <= 10000000
+        && (element.fontSize === undefined || (Number.isFinite(element.fontSize) && element.fontSize >= 10 && element.fontSize <= 240))
         && (element.fontFamily === undefined || ALLOWED_TEXT_FONTS.includes(element.fontFamily));
     }
     return ["rectangle", "circle", "line", "arrow"].includes(element.type)

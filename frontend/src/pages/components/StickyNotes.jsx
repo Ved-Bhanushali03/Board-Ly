@@ -54,7 +54,7 @@ const ShapeIcon = ({ shape }) => (
   </svg>
 );
 
-const StickyNote = ({ note, canEdit, selected, onSelect, onUpdate, onClose, onCursorMove, onInteractionEnd }) => {
+const StickyNote = ({ note, canEdit, selected, onSelect, onUpdate, onClose, onDelete, onCursorMove, onInteractionEnd }) => {
   const dragRef = useRef(null);
   const resizeRef = useRef(null);
 
@@ -207,11 +207,24 @@ const StickyNote = ({ note, canEdit, selected, onSelect, onUpdate, onClose, onCu
         onPointerUp={endDrag}
         onPointerCancel={endDrag}
       >
+        <input
+          type="text"
+          className="sticky-note-title-input"
+          value={note.title || ""}
+          onChange={(event) => onUpdate({ title: event.target.value })}
+          placeholder="Add heading..."
+          aria-label="Sticky note heading"
+          readOnly={!canEdit}
+          maxLength={200}
+          onPointerDown={(event) => event.stopPropagation()}
+          onFocus={onSelect}
+        />
         <div className="sticky-note-header-actions">
           {canEdit && (
             <>
               <IconButton label={note.minimized ? "Restore note" : "Minimize note"} icon={note.minimized ? "open_in_full" : "minimize"} onClick={() => onUpdate({ minimized: !note.minimized })} />
-              <IconButton label="Close note" icon="close" onClick={onClose} />
+              <IconButton label="Hide to dock" icon="vertical_align_bottom" onClick={onClose} />
+              <IconButton label="Delete note" icon="delete" onClick={onDelete} />
             </>
           )}
         </div>
@@ -271,7 +284,7 @@ const StickyNote = ({ note, canEdit, selected, onSelect, onUpdate, onClose, onCu
   );
 };
 
-const StickyNoteSettings = ({ note, onUpdate, onDuplicate, onDelete }) => {
+const StickyNoteSettings = ({ note, onUpdate, onDuplicate, onDelete, onDeselect }) => {
   if (!note) return null;
 
   const updateShape = (shape) => {
@@ -292,7 +305,7 @@ const StickyNoteSettings = ({ note, onUpdate, onDuplicate, onDelete }) => {
           <p className="sticky-note-settings-title">Note properties</p>
           <p className="sticky-note-settings-subtitle">Changes apply to this note</p>
         </div>
-        <span className="material-symbols-outlined" aria-hidden="true">tune</span>
+        <IconButton label="Close note properties" icon="close" onClick={onDeselect} />
       </header>
 
       <div className="sticky-note-setting-group">
@@ -402,7 +415,7 @@ const StickyNoteSettings = ({ note, onUpdate, onDuplicate, onDelete }) => {
   );
 };
 
-const StickyNotes = ({ notes, canEdit, pan, zoom, selectedNoteId, onSelect, onUpdate, onDuplicate, onClose, onDelete, onRestore, onCursorMove, onInteractionEnd }) => {
+const StickyNotes = ({ notes, canEdit, pan, zoom, selectedNoteId, onSelect, onDeselect, onUpdate, onDuplicate, onClose, onDelete, onRestore, onCursorMove, onInteractionEnd }) => {
   const closedNotes = notes.filter((note) => note.closed);
   const visibleNotes = notes.filter((note) => !note.closed);
   const selectedNote = visibleNotes.find((note) => note.id === selectedNoteId);
@@ -425,6 +438,7 @@ const StickyNotes = ({ notes, canEdit, pan, zoom, selectedNoteId, onSelect, onUp
             onInteractionEnd={onInteractionEnd}
             onUpdate={(changes) => onUpdate(note.id, changes)}
             onClose={() => onClose(note.id)}
+            onDelete={() => onDelete(note.id)}
           />
         ))}
       </div>
@@ -434,22 +448,39 @@ const StickyNotes = ({ notes, canEdit, pan, zoom, selectedNoteId, onSelect, onUp
           onUpdate={(changes) => onUpdate(selectedNote.id, changes)}
           onDuplicate={() => onDuplicate(selectedNote)}
           onDelete={() => onDelete(selectedNote.id)}
+          onDeselect={onDeselect}
         />
       )}
       {closedNotes.length > 0 && (
         <aside className="sticky-notes-dock" aria-label="Closed sticky notes">
           <span className="material-symbols-outlined" aria-hidden="true">sticky_note_2</span>
-          {closedNotes.map((note) => (
-            <button
-              key={note.id}
-              type="button"
-              title={`Restore note: ${note.text.slice(0, 60) || "Empty note"}`}
-              aria-label={`Restore note ${note.text.slice(0, 30) || "Empty note"}`}
-              onClick={() => onRestore(note.id)}
-            >
-              {note.text.trim().split("\n")[0].slice(0, 14) || "Empty note"}
-            </button>
-          ))}
+          {closedNotes.map((note) => {
+            const noteLabel = note.title?.trim() || note.text.trim().split("\n")[0] || "Empty note";
+            return (
+              <div key={note.id} className="sticky-notes-dock-item">
+                <button
+                  type="button"
+                  className="sticky-notes-dock-restore"
+                  title={`Restore note: ${noteLabel.slice(0, 60)}`}
+                  aria-label={`Restore note ${noteLabel.slice(0, 30)}`}
+                  onClick={() => onRestore(note.id)}
+                >
+                  {noteLabel.slice(0, 14)}
+                </button>
+                {canEdit && (
+                  <button
+                    type="button"
+                    className="sticky-notes-dock-delete"
+                    title="Delete note permanently"
+                    aria-label={`Delete note ${noteLabel.slice(0, 30)}`}
+                    onClick={() => onDelete(note.id)}
+                  >
+                    <span className="material-symbols-outlined" aria-hidden="true">close</span>
+                  </button>
+                )}
+              </div>
+            );
+          })}
         </aside>
       )}
     </>

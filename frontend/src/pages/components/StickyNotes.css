@@ -40,8 +40,9 @@
   display: flex;
   align-items: center;
   flex: 0 0 42px;
+  gap: 6px;
   min-width: 0;
-  padding: 0 8px 0 10px;
+  padding: 0 8px 0 12px;
   border-radius: inherit;
   color: rgba(39, 35, 27, 0.72);
   cursor: grab;
@@ -53,8 +54,37 @@
   cursor: grabbing;
 }
 
+.sticky-note-title-input {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  border-bottom: 1px solid transparent;
+  border-radius: 4px;
+  padding: 3px 4px;
+  background: transparent;
+  color: var(--note-text-color);
+  font-family: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  font-size: 12px;
+  font-weight: 600;
+  line-height: 1.3;
+  text-overflow: ellipsis;
+  outline: none;
+  cursor: text;
+}
+
+.sticky-note-title-input::placeholder {
+  color: color-mix(in srgb, var(--note-text-color) 45%, transparent);
+  font-weight: 500;
+}
+
+.sticky-note-title-input:focus {
+  background: rgba(39, 35, 27, 0.06);
+  border-bottom-color: color-mix(in srgb, var(--note-text-color) 35%, transparent);
+}
+
 .sticky-note-header-actions {
-  width: 100%;
+  flex: 0 0 auto;
+  margin-left: auto;
   display: flex;
   align-items: center;
   justify-content: flex-end;
@@ -148,9 +178,13 @@
   border-bottom: 1px solid rgba(255, 255, 255, 0.1);
 }
 
-.sticky-note-settings-header > .material-symbols-outlined {
-  color: #a5a6ff;
-  font-size: 19px;
+.sticky-note-settings-header .sticky-note-icon-button {
+  color: #c7c4d7;
+}
+
+.sticky-note-settings-header .sticky-note-icon-button:hover {
+  background: rgba(255, 255, 255, 0.12);
+  color: #fff;
 }
 
 .sticky-note-settings-title {
@@ -480,13 +514,21 @@
   font-size: 17px;
 }
 
-.sticky-notes-dock button {
+.sticky-notes-dock-item {
+  display: inline-flex;
+  align-items: center;
+  border-radius: 7px;
+  background: rgba(255, 241, 168, 0.18);
+  overflow: hidden;
+  flex: 0 0 auto;
+}
+
+.sticky-notes-dock-restore {
   max-width: 105px;
   overflow: hidden;
   padding: 5px 8px;
   border: 0;
-  border-radius: 7px;
-  background: rgba(255, 241, 168, 0.18);
+  background: transparent;
   color: #fff1a8;
   font: 11px Inter, sans-serif;
   text-overflow: ellipsis;
@@ -494,8 +536,31 @@
   cursor: pointer;
 }
 
-.sticky-notes-dock button:hover {
-  background: rgba(255, 241, 168, 0.3);
+.sticky-notes-dock-restore:hover {
+  background: rgba(255, 241, 168, 0.18);
+}
+
+.sticky-notes-dock-delete {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-left: 1px solid rgba(255, 241, 168, 0.16);
+  background: transparent;
+  color: rgba(255, 241, 168, 0.72);
+  cursor: pointer;
+}
+
+.sticky-notes-dock-delete .material-symbols-outlined {
+  font-size: 13px;
+}
+
+.sticky-notes-dock-delete:hover {
+  background: rgba(255, 180, 171, 0.22);
+  color: #ffb4ab;
 }
 
 @media (max-width: 600px) {
@@ -506,8 +571,7 @@
   }
 
   .sticky-note-header-actions {
-    margin: auto;
-    justify-content: center;
+    margin-left: auto;
   }
 
   .sticky-note-icon-button {
