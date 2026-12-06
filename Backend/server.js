@@ -471,6 +471,7 @@ function isValidStickyNote(note) {
     && typeof note.id === "string"
     && note.id.length > 0
     && note.id.length <= 100
+    && (note.title === undefined || (typeof note.title === "string" && note.title.length <= 200))
     && typeof note.text === "string"
     && note.text.length <= 10000
     && /^#[\da-f]{6}$/i.test(note.backgroundColor || "")
@@ -491,11 +492,12 @@ function isValidNotePreview(payload) {
     || typeof payload.id !== "string" || payload.id.length === 0 || payload.id.length > 100
     || !payload.changes || typeof payload.changes !== "object" || Array.isArray(payload.changes)) return false;
   const allowedFields = new Set([
-    "x", "y", "width", "height", "text", "backgroundColor", "opacity", "shape",
+    "x", "y", "width", "height", "title", "text", "backgroundColor", "opacity", "shape",
     "fontSize", "bold", "italic", "underline", "align", "textColor", "zIndex", "minimized", "closed",
   ]);
   return Object.entries(payload.changes).every(([field, value]) => {
     if (!allowedFields.has(field)) return false;
+    if (field === "title") return typeof value === "string" && value.length <= 200;
     if (field === "text") return typeof value === "string" && value.length <= 10000;
     if (field === "backgroundColor" || field === "textColor") return /^#[\da-f]{6}$/i.test(value || "");
     if (field === "shape") return ["rectangle", "rounded", "circle", "oval", "square", "card"].includes(value);

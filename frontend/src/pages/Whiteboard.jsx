@@ -57,6 +57,7 @@ const Whiteboard = () => {
   const stickyNoteSaveTimersRef = useRef(new Map());
   const stickyNotePreviewTimersRef = useRef(new Map());
   const stickyNoteChangesRef = useRef(new Map());
+  const deletedStickyNoteIdsRef = useRef(new Set());
   const copyStatusTimeoutRef = useRef(null);
   const elementsRef = useRef([]);
   const socketRef = useRef(null);
@@ -293,6 +294,7 @@ const Whiteboard = () => {
     });
     socket.on("sticky-note:updated", ({ note }) => {
       if (!note || typeof note.id !== "string") return;
+      if (deletedStickyNoteIdsRef.current.has(note.id)) return;
       const current = stickyNotesRef.current;
       const exists = current.some((item) => item.id === note.id);
       const pendingChanges = stickyNoteChangesRef.current.get(note.id) || {};
@@ -306,9 +308,13 @@ const Whiteboard = () => {
     });
     socket.on("sticky-note:deleted", ({ id: noteId }) => {
       if (typeof noteId !== "string") return;
+      deletedStickyNoteIdsRef.current.add(noteId);
       const timer = stickyNoteSaveTimersRef.current.get(noteId);
       if (timer) window.clearTimeout(timer);
       stickyNoteSaveTimersRef.current.delete(noteId);
+      const previewTimer = stickyNotePreviewTimersRef.current.get(noteId);
+      if (previewTimer?.timer) window.clearTimeout(previewTimer.timer);
+      stickyNotePreviewTimersRef.current.delete(noteId);
       stickyNoteChangesRef.current.delete(noteId);
       const next = stickyNotesRef.current.filter((note) => note.id !== noteId);
       stickyNotesRef.current = next;
@@ -547,6 +553,7 @@ const Whiteboard = () => {
     const offset = (currentNotes.length % 8) * 22;
     const note = {
       id: globalThis.crypto.randomUUID(),
+      title: "",
       text: "",
       backgroundColor: "#fff1a8",
       opacity: 100,
@@ -588,10 +595,14 @@ const Whiteboard = () => {
   };
 
   const deleteStickyNote = (noteId) => {
+    deletedStickyNoteIdsRef.current.add(noteId);
     commitStickyNotes(stickyNotesRef.current.filter((note) => note.id !== noteId));
     const timer = stickyNoteSaveTimersRef.current.get(noteId);
     if (timer) window.clearTimeout(timer);
     stickyNoteSaveTimersRef.current.delete(noteId);
+    const previewTimer = stickyNotePreviewTimersRef.current.get(noteId);
+    if (previewTimer?.timer) window.clearTimeout(previewTimer.timer);
+    stickyNotePreviewTimersRef.current.delete(noteId);
     stickyNoteChangesRef.current.delete(noteId);
     socketRef.current?.emit("sticky-note:save", { action: "delete", id: noteId });
     setSelectedStickyNoteId((selectedId) => selectedId === noteId ? null : selectedId);
@@ -660,6 +671,9 @@ const Whiteboard = () => {
 
   useEffect(() => {
     const handleKeyDown = (e) => {
+      if (e.key === "Escape") {
+        setSelectedStickyNoteId(null);
+      }
       if (e.code === "Space" && !e.repeat && document.activeElement.tagName !== "INPUT" && document.activeElement.tagName !== "TEXTAREA") {
         setIsSpacePressed(true);
       }
@@ -734,6 +748,8 @@ const Whiteboard = () => {
   }, [handleWheel]);
 
   const handleMouseDown = (e) => {
+    setSelectedStickyNoteId(null);
+
     if (textInput.visible) {
       finalizeTextInput();
       return;
@@ -1166,11 +1182,28 @@ const Whiteboard = () => {
       <div className="absolute left-4 top-1/2 -translate-y-1/2 z-40 flex flex-col gap-2 glass-panel p-2 rounded-2xl shadow-2xl border border-outline-variant/60">
         <button
           type="button"
-          onClick={createStickyNote}
+          onClick={() => {
+            if (selectedStickyNoteId) {
+              setSelectedStickyNoteId(null);
+            } else {
+              createStickyNote();
+            }
+          }}
           disabled={!canEdit}
-          className="w-11 h-11 rounded-xl flex items-center justify-center bg-primary-container text-on-primary-container shadow-md transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
-          title={canEdit ? "Create a sticky note" : "View-only access"}
-          aria-label="Create sticky note"
+          className={`w-11 h-11 rounded-xl flex items-center justify-center shadow-md transition-all cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed ${
+            selectedStickyNoteId
+              ? "bg-secondary-container text-on-secondary-container ring-2 ring-primary/60"
+              : "bg-primary-container text-on-primary-container"
+          }`}
+          title={
+            !canEdit
+              ? "View-only access"
+              : selectedStickyNoteId
+              ? "Finish editing sticky note"
+              : "Create a sticky note"
+          }
+          aria-label={selectedStickyNoteId ? "Finish editing sticky note" : "Create sticky note"}
+          aria-pressed={Boolean(selectedStickyNoteId)}
         >
           <span className="material-symbols-outlined text-[22px]" aria-hidden="true">note_add</span>
         </button>
@@ -1189,7 +1222,10 @@ const Whiteboard = () => {
           return (
             <button
               key={tool.id}
-              onClick={() => setActiveTool(tool.id)}
+              onClick={() => {
+                setSelectedStickyNoteId(null);
+                setActiveTool(tool.id);
+              }}
               className={`w-11 h-11 rounded-xl flex items-center justify-center transition-all cursor-pointer ${
                 isActive
                   ? "bg-primary-container text-on-primary-container shadow-md scale-105"
@@ -1357,6 +1393,7 @@ const Whiteboard = () => {
         zoom={zoom}
         selectedNoteId={selectedStickyNoteId}
         onSelect={setSelectedStickyNoteId}
+        onDeselect={() => setSelectedStickyNoteId(null)}
         onUpdate={updateStickyNote}
         onDuplicate={duplicateStickyNote}
         onClose={(noteId) => updateStickyNote(noteId, { closed: true })}

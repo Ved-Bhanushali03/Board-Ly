@@ -423,7 +423,8 @@ function isValidStickyNotes(notes) {
     if (typeof note.id !== "string" || !note.id.length || note.id.length > 100 || ids.has(note.id)) return false;
     ids.add(note.id);
 
-    return typeof note.text === "string"
+    return (note.title === undefined || (typeof note.title === "string" && note.title.length <= 200))
+      && typeof note.text === "string"
       && note.text.length <= 10000
       && isHexColor(note.backgroundColor)
       && isHexColor(note.textColor)
