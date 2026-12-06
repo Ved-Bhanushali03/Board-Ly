@@ -456,7 +456,8 @@ function isValidDrawing(element) {
   if (element.type === "text") {
     return typeof element.text === "string"
       && element.text.length <= 10000
-      && [element.x, element.y].every((value) => Number.isFinite(value) && Math.abs(value) <= 10000000);
+      && [element.x, element.y].every((value) => Number.isFinite(value) && Math.abs(value) <= 10000000)
+      && (element.fontSize === undefined || (Number.isFinite(element.fontSize) && element.fontSize >= 10 && element.fontSize <= 240));
   }
 
   return [element.x, element.y, element.width, element.height].every(Number.isFinite)

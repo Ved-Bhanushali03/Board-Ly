@@ -462,6 +462,7 @@ function isValidCanvas(elements) {
         && Number.isFinite(element.y)
         && Math.abs(element.x) <= 10000000
         && Math.abs(element.y) <= 10000000
+        && (element.fontSize === undefined || (Number.isFinite(element.fontSize) && element.fontSize >= 10 && element.fontSize <= 240))
         && (element.fontFamily === undefined || ALLOWED_TEXT_FONTS.includes(element.fontFamily));
     }
     return ["rectangle", "circle", "line", "arrow"].includes(element.type)
