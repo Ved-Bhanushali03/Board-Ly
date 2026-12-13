@@ -37,16 +37,24 @@ const allowedOrigins = (process.env.FRONTEND_URL || "http://localhost:5173,http:
   .split(",")
   .map((origin) => origin.trim())
   .filter(Boolean);
-if (process.env.NODE_ENV === "production" && !process.env.FRONTEND_URL) {
+const isProduction = process.env.NODE_ENV === "production";
+if (isProduction && !process.env.FRONTEND_URL) {
   throw new Error("Set FRONTEND_URL to the deployed frontend origin in production.");
 }
+
+const LOCAL_DEV_ORIGIN_RE = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\]|192\.168\.\d{1,3}\.\d{1,3}|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|172\.(1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3})(:\d+)?$/;
+const isOriginAllowed = (origin) => {
+  if (!origin) return true;
+  if (allowedOrigins.includes(origin)) return true;
+  return !isProduction && LOCAL_DEV_ORIGIN_RE.test(origin);
+};
 
 const app = express();
 const server = http.createServer(app);
 const io = new Server(server, {
   maxHttpBufferSize: 1000000,
   cors: {
-    origin: (origin, callback) => callback(null, !origin || allowedOrigins.includes(origin)),
+    origin: (origin, callback) => callback(null, isOriginAllowed(origin)),
     credentials: true,
   },
 });
@@ -66,7 +74,7 @@ const inviteJoinLimiter = rateLimit({
 });
 
 app.use(cors({
-  origin: (origin, callback) => callback(null, !origin || allowedOrigins.includes(origin)),
+  origin: (origin, callback) => callback(null, isOriginAllowed(origin)),
   credentials: true,
 }));
 app.use(helmet());
