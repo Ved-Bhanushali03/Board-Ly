@@ -44,6 +44,7 @@ const FONT_FAMILIES = [
 const DEFAULT_FONT_FAMILY = FONT_FAMILIES[0].value;
 
 const GRID_SIZE = 28;
+const MAX_HISTORY = 100;
 
 let sharedTextMeasureCtx = null;
 const getTextMeasureContext = () => {
@@ -236,8 +237,12 @@ const Whiteboard = () => {
 
   const [textInput, setTextInput] = useState({ visible: false, editingId: null, x: 0, y: 0, text: "" });
   const [selectedElementId, setSelectedElementId] = useState(null);
+  const [canUndo, setCanUndo] = useState(false);
+  const [canRedo, setCanRedo] = useState(false);
   const textInputRef = useRef(null);
   const elementInteractionRef = useRef(null);
+  const undoStackRef = useRef([]);
+  const redoStackRef = useRef([]);
 
   const [showInvitePanel, setShowInvitePanel] = useState(false);
   const [copyStatus, setCopyStatus] = useState("idle");
@@ -554,6 +559,10 @@ const Whiteboard = () => {
         stickyNotesRef.current = [];
         setSelectedStickyNoteId(null);
         setSelectedElementId(null);
+        undoStackRef.current = [];
+        redoStackRef.current = [];
+        setCanUndo(false);
+        setCanRedo(false);
         setTextInput({ visible: false, editingId: null, x: 0, y: 0, text: "" });
         setShowInvitePanel(false);
         setInviteUrl("");
@@ -660,26 +669,150 @@ const Whiteboard = () => {
     [boardId, boardTitle, canEdit]
   );
 
-  const commitElements = (newElements) => {
+  const pushHistory = useCallback((entry) => {
+    undoStackRef.current = [...undoStackRef.current.slice(-(MAX_HISTORY - 1)), entry];
+    redoStackRef.current = [];
+    setCanUndo(true);
+    setCanRedo(false);
+  }, []);
+
+  const commitElements = useCallback((newElements, { recordHistory = true } = {}) => {
     if (!canEdit) return;
     const currentElements = elementsRef.current;
     const currentById = new Map(currentElements.map((element) => [element.id, element]));
     const nextIds = new Set(newElements.map((element) => element.id));
-    newElements
-      .forEach((element) => {
-        const previous = currentById.get(element.id);
-        if (!previous) socketRef.current?.emit("drawing:finish", element);
-        else if (JSON.stringify(previous) !== JSON.stringify(element)) {
-          socketRef.current?.emit("drawing:update", element);
-        }
+    const ops = [];
+
+    newElements.forEach((element) => {
+      const previous = currentById.get(element.id);
+      if (!previous) {
+        socketRef.current?.emit("drawing:finish", element);
+        ops.push({ type: "add", element: structuredClone(element) });
+      } else if (JSON.stringify(previous) !== JSON.stringify(element)) {
+        socketRef.current?.emit("drawing:update", element);
+        ops.push({ type: "update", before: structuredClone(previous), after: structuredClone(element) });
+      }
+    });
+
+    const removedElements = currentElements.filter((element) => !nextIds.has(element.id));
+    const removedIds = removedElements.map((element) => element.id);
+    if (removedIds.length) {
+      socketRef.current?.emit("drawing:delete", removedIds);
+      removedElements.forEach((element) => {
+        ops.push({ type: "delete", element: structuredClone(element) });
       });
-    const removedIds = currentElements
-      .filter((element) => !nextIds.has(element.id))
-      .map((element) => element.id);
-    if (removedIds.length) socketRef.current?.emit("drawing:delete", removedIds);
+    }
+
+    if (recordHistory && ops.length > 0) {
+      pushHistory({ kind: "elements", ops });
+    }
+
     elementsRef.current = newElements;
     setElements(newElements);
-  };
+  }, [canEdit, pushHistory]);
+
+  const applyElementHistoryOps = useCallback((ops, direction) => {
+    let nextElements = [...elementsRef.current];
+    const orderedOps = direction === "undo" ? [...ops].reverse() : ops;
+    const deletedIds = [];
+
+    orderedOps.forEach((op) => {
+      const effectiveAction = direction === "undo"
+        ? (op.type === "add" ? "delete" : op.type === "delete" ? "add" : "update")
+        : op.type;
+
+      if (effectiveAction === "delete") {
+        const targetId = op.element.id;
+        if (nextElements.some((el) => el.id === targetId)) {
+          nextElements = nextElements.filter((el) => el.id !== targetId);
+          deletedIds.push(targetId);
+        }
+      } else if (effectiveAction === "add") {
+        const restored = structuredClone(op.element);
+        if (!nextElements.some((el) => el.id === restored.id)) {
+          nextElements.push(restored);
+          socketRef.current?.emit("drawing:finish", restored);
+        }
+      } else if (effectiveAction === "update") {
+        const target = structuredClone(direction === "undo" ? op.before : op.after);
+        if (nextElements.some((el) => el.id === target.id)) {
+          nextElements = nextElements.map((el) => (el.id === target.id ? target : el));
+          socketRef.current?.emit("drawing:update", target);
+        }
+      }
+    });
+
+    if (deletedIds.length > 0) {
+      socketRef.current?.emit("drawing:delete", deletedIds);
+      setSelectedElementId((prev) => (prev && deletedIds.includes(prev) ? null : prev));
+    }
+
+    elementsRef.current = nextElements;
+    setElements(nextElements);
+  }, []);
+
+  const restoreStickyNoteForHistory = useCallback((note) => {
+    const restored = structuredClone(note);
+    deletedStickyNoteIdsRef.current.delete(restored.id);
+    if (!stickyNotesRef.current.some((n) => n.id === restored.id)) {
+      const next = [...stickyNotesRef.current, restored];
+      stickyNotesRef.current = next;
+      setStickyNotes(next);
+    }
+    socketRef.current?.emit("sticky-note:save", { action: "upsert", note: restored });
+  }, []);
+
+  const removeStickyNoteForHistory = useCallback((noteId) => {
+    deletedStickyNoteIdsRef.current.add(noteId);
+    const next = stickyNotesRef.current.filter((n) => n.id !== noteId);
+    stickyNotesRef.current = next;
+    setStickyNotes(next);
+    const timer = stickyNoteSaveTimersRef.current.get(noteId);
+    if (timer) window.clearTimeout(timer);
+    stickyNoteSaveTimersRef.current.delete(noteId);
+    const previewTimer = stickyNotePreviewTimersRef.current.get(noteId);
+    if (previewTimer?.timer) window.clearTimeout(previewTimer.timer);
+    stickyNotePreviewTimersRef.current.delete(noteId);
+    stickyNoteChangesRef.current.delete(noteId);
+    socketRef.current?.emit("sticky-note:save", { action: "delete", id: noteId });
+    setSelectedStickyNoteId((prev) => (prev === noteId ? null : prev));
+  }, [setSelectedStickyNoteId]);
+
+  const handleUndo = useCallback(() => {
+    if (!canEdit || undoStackRef.current.length === 0) return;
+    const entry = undoStackRef.current[undoStackRef.current.length - 1];
+    undoStackRef.current = undoStackRef.current.slice(0, -1);
+    redoStackRef.current = [...redoStackRef.current.slice(-(MAX_HISTORY - 1)), entry];
+
+    if (entry.kind === "elements") {
+      applyElementHistoryOps(entry.ops, "undo");
+    } else if (entry.kind === "sticky-create") {
+      removeStickyNoteForHistory(entry.note.id);
+    } else if (entry.kind === "sticky-delete") {
+      restoreStickyNoteForHistory(entry.note);
+    }
+
+    setCanUndo(undoStackRef.current.length > 0);
+    setCanRedo(redoStackRef.current.length > 0);
+  }, [canEdit, applyElementHistoryOps, removeStickyNoteForHistory, restoreStickyNoteForHistory]);
+
+  const handleRedo = useCallback(() => {
+    if (!canEdit || redoStackRef.current.length === 0) return;
+    const entry = redoStackRef.current[redoStackRef.current.length - 1];
+    redoStackRef.current = redoStackRef.current.slice(0, -1);
+    undoStackRef.current = [...undoStackRef.current.slice(-(MAX_HISTORY - 1)), entry];
+
+    if (entry.kind === "elements") {
+      applyElementHistoryOps(entry.ops, "redo");
+    } else if (entry.kind === "sticky-create") {
+      restoreStickyNoteForHistory(entry.note);
+    } else if (entry.kind === "sticky-delete") {
+      removeStickyNoteForHistory(entry.note.id);
+    }
+
+    setCanUndo(undoStackRef.current.length > 0);
+    setCanRedo(redoStackRef.current.length > 0);
+  }, [canEdit, applyElementHistoryOps, removeStickyNoteForHistory, restoreStickyNoteForHistory]);
 
   const commitStickyNotes = (newNotes) => {
     if (!canEdit) return;
@@ -778,6 +911,7 @@ const Whiteboard = () => {
     };
     commitStickyNotes([...currentNotes, note]);
     socketRef.current?.emit("sticky-note:save", { action: "upsert", note });
+    pushHistory({ kind: "sticky-create", note: structuredClone(note) });
     setSelectedStickyNoteId(note.id);
     setActiveTool("pan");
   };
@@ -795,21 +929,16 @@ const Whiteboard = () => {
     };
     commitStickyNotes([...stickyNotesRef.current, copy]);
     socketRef.current?.emit("sticky-note:save", { action: "upsert", note: copy });
+    pushHistory({ kind: "sticky-create", note: structuredClone(copy) });
     setSelectedStickyNoteId(copy.id);
   };
 
   const deleteStickyNote = (noteId) => {
-    deletedStickyNoteIdsRef.current.add(noteId);
-    commitStickyNotes(stickyNotesRef.current.filter((note) => note.id !== noteId));
-    const timer = stickyNoteSaveTimersRef.current.get(noteId);
-    if (timer) window.clearTimeout(timer);
-    stickyNoteSaveTimersRef.current.delete(noteId);
-    const previewTimer = stickyNotePreviewTimersRef.current.get(noteId);
-    if (previewTimer?.timer) window.clearTimeout(previewTimer.timer);
-    stickyNotePreviewTimersRef.current.delete(noteId);
-    stickyNoteChangesRef.current.delete(noteId);
-    socketRef.current?.emit("sticky-note:save", { action: "delete", id: noteId });
-    setSelectedStickyNoteId((selectedId) => selectedId === noteId ? null : selectedId);
+    const existingNote = stickyNotesRef.current.find((note) => note.id === noteId);
+    if (existingNote) {
+      pushHistory({ kind: "sticky-delete", note: structuredClone(existingNote) });
+    }
+    removeStickyNoteForHistory(noteId);
   };
 
   const handleClearCanvas = () => {
@@ -1028,13 +1157,27 @@ const Whiteboard = () => {
       if (e.key === "Escape") {
         setSelectedStickyNoteId(null);
         setSelectedElementId(null);
+        undoStackRef.current = [];
+        redoStackRef.current = [];
+        setCanUndo(false);
+        setCanRedo(false);
+      }
+      if ((e.ctrlKey || e.metaKey) && !e.altKey && !isTyping && canEdit) {
+        const lower = e.key.toLowerCase();
+        if (lower === "z" && !e.shiftKey) {
+          e.preventDefault();
+          handleUndo();
+          return;
+        }
+        if (lower === "y" || (lower === "z" && e.shiftKey)) {
+          e.preventDefault();
+          handleRedo();
+          return;
+        }
       }
       if ((e.key === "Delete" || e.key === "Backspace") && !isTyping && selectedElementId && canEdit) {
         e.preventDefault();
-        const nextElements = elementsRef.current.filter((el) => el.id !== selectedElementId);
-        elementsRef.current = nextElements;
-        setElements(nextElements);
-        socketRef.current?.emit("drawing:delete", [selectedElementId]);
+        commitElements(elementsRef.current.filter((el) => el.id !== selectedElementId));
         setSelectedElementId(null);
       }
       if (!isTyping && !e.ctrlKey && !e.metaKey && !e.altKey && canEdit) {
@@ -1073,7 +1216,7 @@ const Whiteboard = () => {
       window.removeEventListener("keydown", handleKeyDown);
       window.removeEventListener("keyup", handleKeyUp);
     };
-  }, [selectedElementId, canEdit]);
+  }, [selectedElementId, canEdit, commitElements, handleUndo, handleRedo]);
 
   const screenToWorld = useCallback(
     (screenX, screenY) => {
@@ -1536,8 +1679,20 @@ const Whiteboard = () => {
     const interaction = elementInteractionRef.current;
     if (!interaction || interaction.pointerId !== event.pointerId) return;
     elementInteractionRef.current = null;
+    if (JSON.stringify(interaction.startElement) !== JSON.stringify(interaction.latestElement)) {
+      pushHistory({
+        kind: "elements",
+        ops: [
+          {
+            type: "update",
+            before: structuredClone(interaction.startElement),
+            after: structuredClone(interaction.latestElement),
+          },
+        ],
+      });
+    }
     socketRef.current?.emit("drawing:update", interaction.latestElement);
-  }, []);
+  }, [pushHistory]);
 
   useEffect(() => {
     window.addEventListener("pointermove", moveElementInteraction);
@@ -1758,6 +1913,30 @@ const Whiteboard = () => {
         </div>
 
         <div className="flex items-center gap-2 glass-panel px-3 py-2 rounded-2xl shadow-xl pointer-events-auto border border-outline-variant/60">
+          <button
+            type="button"
+            onClick={handleUndo}
+            disabled={!canEdit || !canUndo}
+            className="p-1.5 rounded-xl hover:bg-surface-variant text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+            title="Undo (Ctrl+Z)"
+            aria-label="Undo"
+          >
+            <span className="material-symbols-outlined text-[20px]">undo</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleRedo}
+            disabled={!canEdit || !canRedo}
+            className="p-1.5 rounded-xl hover:bg-surface-variant text-on-surface-variant hover:text-on-surface transition-colors cursor-pointer disabled:opacity-35 disabled:cursor-not-allowed"
+            title="Redo (Ctrl+Y / Ctrl+Shift+Z)"
+            aria-label="Redo"
+          >
+            <span className="material-symbols-outlined text-[20px]">redo</span>
+          </button>
+
+          <div className="h-4 w-px bg-outline-variant/50"></div>
+
           <button
             onClick={handleClearCanvas}
             disabled={!canEdit}
