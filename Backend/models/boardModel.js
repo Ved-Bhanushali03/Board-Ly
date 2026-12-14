@@ -9,6 +9,17 @@ const inviteSchema = new mongoose.Schema(
     expiresAt: { type: Date, required: true },
     revokedAt: { type: Date, default: null },
     deniedUsers: [{ type: mongoose.Schema.Types.ObjectId, ref: "User" }],
+    // Last few characters of the raw token, so an owner can match a leaked URL
+    // to its row. The full token is never stored, only its hash.
+    tokenHint: { type: String, default: "" },
+    // Who got access (or an upgrade) through this link.
+    usedBy: [
+      {
+        _id: false,
+        user: { type: mongoose.Schema.Types.ObjectId, ref: "User", required: true },
+        joinedAt: { type: Date, default: Date.now },
+      },
+    ],
   },
   { timestamps: false }
 );

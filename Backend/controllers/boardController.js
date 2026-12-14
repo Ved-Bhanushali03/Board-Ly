@@ -1,9 +1,49 @@
 const crypto = require("crypto");
+const mongoose = require("mongoose");
 const Board = require("../models/boardModel");
 
 const isBoardOwner = (board, userId) => board.owner.toString() === userId.toString();
 const hashInviteToken = (token) => crypto.createHash("sha256").update(token).digest("hex");
 const boardIdPattern = /^[0-9a-fA-F]{24}$/;
+const MAX_ACTIVE_INVITES = 100;
+const MAX_PAST_INVITES = 100;
+
+const isInviteActive = (invite, now) => !invite.revokedAt && invite.expiresAt > now;
+
+const getInviteStatus = (invite, now) => {
+  if (invite.revokedAt) return "deactivated";
+  return invite.expiresAt > now ? "active" : "expired";
+};
+
+// Updates the invites in place in the database. Invites are only ever changed
+// with targeted updates, so a board save can never restore a deactivated link.
+const denyUserOnActiveInvites = (boardId, userId, linkFilter = {}) => Board.updateOne(
+  { _id: boardId, "invites.0": { $exists: true } },
+  { $addToSet: { "invites.$[link].deniedUsers": userId } },
+  {
+    arrayFilters: [{ "link.revokedAt": null, "link.expiresAt": { $gt: new Date() }, ...linkFilter }],
+    timestamps: false,
+  }
+);
+
+// Shared checks for the owner-only link management endpoints.
+const findOwnedBoard = async (req, res, projection) => {
+  const { id } = req.params;
+  if (!boardIdPattern.test(id)) {
+    res.status(400).json({ success: false, message: "Invalid board id" });
+    return null;
+  }
+  const board = await Board.findById(id).select(projection);
+  if (!board) {
+    res.status(404).json({ success: false, message: "Board not found" });
+    return null;
+  }
+  if (!isBoardOwner(board, req.user._id)) {
+    res.status(403).json({ success: false, message: "Only the board owner can manage invites" });
+    return null;
+  }
+  return board;
+};
 
 // Mirrors the FONT_FAMILIES list on the frontend (Whiteboard.jsx). Kept as an
 // allowlist rather than a free-text field so a saved text element can only
@@ -158,6 +198,7 @@ const joinBoardByInvite = async (req, res) => {
       return res.status(404).json({ success: false, message: "Invalid or expired invite link" });
     }
     let membersChanged = board.members.length !== originalMemberCount;
+    let grantsAccess = false;
     if (!isOwner && !membership) {
       board.members.push({
         user: req.user._id,
@@ -165,9 +206,33 @@ const joinBoardByInvite = async (req, res) => {
         joinedAt: new Date(),
       });
       membersChanged = true;
+      grantsAccess = true;
     } else if (!isOwner && invite.role === "editor" && membership.role === "viewer") {
       membership.role = "editor";
       membersChanged = true;
+      grantsAccess = true;
+    }
+    if (grantsAccess) {
+      // Re-check the link in the same write that records its use, so a link the
+      // owner deactivated or deleted a moment ago cannot still let someone in.
+      const claim = await Board.updateOne(
+        {
+          _id: board._id,
+          invites: {
+            $elemMatch: {
+              _id: invite._id,
+              revokedAt: null,
+              expiresAt: { $gt: new Date() },
+              deniedUsers: { $ne: req.user._id },
+            },
+          },
+        },
+        { $push: { "invites.$.usedBy": { user: req.user._id, joinedAt: new Date() } } },
+        { timestamps: false }
+      );
+      if (!claim.matchedCount) {
+        return res.status(404).json({ success: false, message: "Invalid or expired invite link" });
+      }
     }
     if (membersChanged) await board.save();
 
@@ -203,29 +268,102 @@ const createBoardInvite = async (req, res) => {
     if (!isBoardOwner(board, req.user._id)) return res.status(403).json({ success: false, message: "Only the board owner can manage invites" });
 
     const now = new Date();
-    board.invites = board.invites.filter((invite) => !invite.revokedAt && invite.expiresAt > now);
-    if (board.invites.length >= 100) {
-      return res.status(429).json({ success: false, message: "Wait for an invite to expire before creating more" });
+    if (board.invites.filter((invite) => isInviteActive(invite, now)).length >= MAX_ACTIVE_INVITES) {
+      return res.status(429).json({ success: false, message: "Deactivate or delete a link before creating more" });
+    }
+    // Keep expired and deactivated links as history, dropping only the oldest.
+    const past = board.invites.filter((invite) => !isInviteActive(invite, now));
+    if (past.length > MAX_PAST_INVITES) {
+      const staleIds = past.slice(0, past.length - MAX_PAST_INVITES).map((invite) => invite._id);
+      await Board.updateOne({ _id: id }, { $pull: { invites: { _id: { $in: staleIds } } } }, { timestamps: false });
     }
 
     const token = crypto.randomBytes(32).toString("base64url");
     const expiresAt = new Date(now.getTime() + Number(expiresInDays) * 24 * 60 * 60 * 1000);
     const invite = {
+      _id: new mongoose.Types.ObjectId(),
       tokenHash: hashInviteToken(token),
+      tokenHint: token.slice(-4),
       role,
       createdBy: req.user._id,
       expiresAt,
     };
-    board.invites.push(invite);
-    await board.save();
-    const savedInvite = board.invites[board.invites.length - 1];
+    await Board.updateOne({ _id: id }, { $push: { invites: invite } });
 
     return res.status(201).json({
       success: true,
-      invite: { id: savedInvite._id, token, role, expiresAt },
+      invite: { id: invite._id, token, role, expiresAt },
     });
   } catch (error) {
     return res.status(500).json({ success: false, message: "Failed to create invite" });
+  }
+};
+
+const listBoardInvites = async (req, res) => {
+  try {
+    const board = await findOwnedBoard(req, res, "owner invites");
+    if (!board) return undefined;
+    await board.populate("invites.usedBy.user", "name avatarColor");
+
+    const now = new Date();
+    const invites = [...board.invites].reverse().map((invite) => {
+      const users = new Map();
+      invite.usedBy.forEach(({ user, joinedAt }) => {
+        if (user && !users.has(String(user._id))) {
+          users.set(String(user._id), { id: user._id, name: user.name, joinedAt });
+        }
+      });
+      // Never include tokenHash in a response.
+      return {
+        id: invite._id,
+        role: invite.role,
+        status: getInviteStatus(invite, now),
+        tokenHint: invite.tokenHint,
+        createdAt: invite.createdAt,
+        expiresAt: invite.expiresAt,
+        revokedAt: invite.revokedAt,
+        usedBy: [...users.values()],
+      };
+    });
+
+    return res.status(200).json({ success: true, invites });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: "Failed to load invite links" });
+  }
+};
+
+const revokeBoardInvite = async (req, res) => {
+  try {
+    const { id, inviteId } = req.params;
+    if (!boardIdPattern.test(inviteId)) return res.status(400).json({ success: false, message: "Invalid invite link" });
+    const board = await findOwnedBoard(req, res, "owner invites._id");
+    if (!board) return undefined;
+    if (!board.invites.id(inviteId)) return res.status(404).json({ success: false, message: "Invite link not found" });
+
+    // Matching revokedAt: null keeps the original time if this is repeated.
+    await Board.updateOne(
+      { _id: id, invites: { $elemMatch: { _id: inviteId, revokedAt: null } } },
+      { $set: { "invites.$.revokedAt": new Date() } },
+      { timestamps: false }
+    );
+    return res.status(200).json({ success: true, message: "Link deactivated" });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: "Failed to deactivate link" });
+  }
+};
+
+const deleteBoardInvite = async (req, res) => {
+  try {
+    const { id, inviteId } = req.params;
+    if (!boardIdPattern.test(inviteId)) return res.status(400).json({ success: false, message: "Invalid invite link" });
+    const board = await findOwnedBoard(req, res, "owner invites._id");
+    if (!board) return undefined;
+    if (!board.invites.id(inviteId)) return res.status(404).json({ success: false, message: "Invite link not found" });
+
+    await Board.updateOne({ _id: id }, { $pull: { invites: { _id: inviteId } } }, { timestamps: false });
+    return res.status(200).json({ success: true, message: "Link deleted" });
+  } catch (error) {
+    return res.status(500).json({ success: false, message: "Failed to delete link" });
   }
 };
 
@@ -246,10 +384,7 @@ const updateBoardMemberRole = async (req, res) => {
     if (!member) return res.status(404).json({ success: false, message: "Board member not found" });
     member.role = role;
     if (role === "viewer") {
-      const now = new Date();
-      board.invites.forEach((invite) => {
-        if (invite.role === "editor" && !invite.revokedAt && invite.expiresAt > now) invite.deniedUsers.addToSet(userId);
-      });
+      await denyUserOnActiveInvites(id, userId, { "link.role": "editor" });
     }
     await board.save();
 
@@ -283,11 +418,8 @@ const removeBoardMember = async (req, res) => {
 
     const memberExists = board.members.some((item) => item.user.toString() === userId);
     if (!memberExists) return res.status(404).json({ success: false, message: "Board member not found" });
+    await denyUserOnActiveInvites(id, userId);
     board.members.pull({ user: userId });
-    const now = new Date();
-    board.invites.forEach((invite) => {
-      if (!invite.revokedAt && invite.expiresAt > now) invite.deniedUsers.addToSet(userId);
-    });
     await board.save();
 
     const io = req.app.get("io");
@@ -477,6 +609,9 @@ module.exports = {
   getBoardById,
   joinBoardByInvite,
   createBoardInvite,
+  listBoardInvites,
+  revokeBoardInvite,
+  deleteBoardInvite,
   updateBoardMemberRole,
   removeBoardMember,
   updateBoardCanvas,

@@ -5,6 +5,9 @@ const {
   getBoardById,
   joinBoardByInvite,
   createBoardInvite,
+  listBoardInvites,
+  revokeBoardInvite,
+  deleteBoardInvite,
   updateBoardMemberRole,
   removeBoardMember,
   updateBoardCanvas,
@@ -20,6 +23,9 @@ router.post("/", createBoard);
 router.get("/", getUserBoards);
 router.post("/join", joinBoardByInvite);
 router.post("/:id/invites", createBoardInvite);
+router.get("/:id/invites", listBoardInvites);
+router.post("/:id/invites/:inviteId/revoke", revokeBoardInvite);
+router.delete("/:id/invites/:inviteId", deleteBoardInvite);
 router.patch("/:id/members/:userId", updateBoardMemberRole);
 router.delete("/:id/members/:userId", removeBoardMember);
 router.get("/:id", getBoardById);

@@ -11,6 +11,7 @@ import {
   updateBoardMemberRole,
 } from "../services/boardService";
 import StickyNotes from "./components/StickyNotes";
+import ShareLinks from "./components/ShareLinks";
 
 const VIVID_COLORS = [
   { label: "White", value: "#ffffff" },
@@ -244,6 +245,7 @@ const Whiteboard = () => {
   const [inviteRole, setInviteRole] = useState("editor");
   const [inviteExpiration, setInviteExpiration] = useState(7);
   const [inviteUrl, setInviteUrl] = useState("");
+  const [inviteId, setInviteId] = useState(null);
   const [inviteError, setInviteError] = useState("");
   const [inviteLoading, setInviteLoading] = useState(false);
   const [remoteCursors, setRemoteCursors] = useState({});
@@ -984,6 +986,7 @@ const Whiteboard = () => {
     try {
       const result = await createBoardInvite(boardId, inviteRole, inviteExpiration);
       setInviteUrl(`${window.location.origin}/invite#${result.invite.token}`);
+      setInviteId(result.invite.id);
     } catch (error) {
       setInviteError(error.response?.data?.message || "Could not create invite");
     } finally {
@@ -1126,7 +1129,7 @@ const Whiteboard = () => {
     if (!container) return undefined;
 
     const onWheel = (e) => {
-      if (e.target.closest(".sticky-note-text, .sticky-note-settings, .sticky-notes-dock")) {
+      if (e.target.closest(".sticky-note-text, .sticky-note-settings, .sticky-notes-dock, .invite-panel")) {
         if (e.ctrlKey || e.metaKey) e.preventDefault();
         return;
       }
@@ -1654,7 +1657,7 @@ const Whiteboard = () => {
 
             {showInvitePanel && (
               <div
-                className="absolute left-0 top-full mt-2 w-80 max-h-[75vh] overflow-y-auto rounded-xl glass-panel border border-outline-variant shadow-2xl p-4 z-50 pointer-events-auto animate-in fade-in zoom-in-95 duration-150"
+                className="invite-panel absolute left-0 top-full mt-2 w-80 max-h-[75vh] overflow-y-auto rounded-xl glass-panel border border-outline-variant shadow-2xl p-4 z-50 pointer-events-auto animate-in fade-in zoom-in-95 duration-150"
               >
                 <p className="font-label-md text-[11px] uppercase tracking-widest text-outline mb-2">New invite</p>
                 <div className="grid grid-cols-2 gap-1 rounded-lg bg-surface-container-lowest p-1 mb-3">
@@ -1752,6 +1755,15 @@ const Whiteboard = () => {
                     );
                   })}
                 </div>
+                <ShareLinks
+                  boardId={boardId}
+                  refreshKey={`${inviteId}:${boardMembers.map((member) => `${member.user?._id || member.user}-${member.role}`).join()}`}
+                  memberIds={boardMembers.map((member) => String(member.user?._id || member.user))}
+                  onRemoveMember={handleRemoveMember}
+                  onLinkDisabled={(disabledId) => {
+                    if (disabledId === inviteId) setInviteUrl("");
+                  }}
+                />
               </div>
             )}
           </div>}

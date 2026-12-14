@@ -54,6 +54,25 @@ export const createBoardInvite = async (id, role, expiresInDays) => {
   return response.data;
 };
 
+export const fetchBoardInvites = async (id) => {
+  const response = await axios.get(`${API_URL}/api/boards/${id}/invites`, getAuthHeaders());
+  return response.data;
+};
+
+export const revokeBoardInvite = async (id, inviteId) => {
+  const response = await axios.post(
+    `${API_URL}/api/boards/${id}/invites/${inviteId}/revoke`,
+    {},
+    getAuthHeaders()
+  );
+  return response.data;
+};
+
+export const deleteBoardInvite = async (id, inviteId) => {
+  const response = await axios.delete(`${API_URL}/api/boards/${id}/invites/${inviteId}`, getAuthHeaders());
+  return response.data;
+};
+
 export const updateBoardMemberRole = async (id, userId, role) => {
   const response = await axios.patch(
     `${API_URL}/api/boards/${id}/members/${userId}`,
