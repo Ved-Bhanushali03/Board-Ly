@@ -1,6 +1,6 @@
 import axios from "axios";
 
-const API_URL = "http://localhost:9090";
+const API_URL = import.meta.env.VITE_API_URL || "http://localhost:9090";
 
 const getAuthHeaders = () => {
   const token = localStorage.getItem("boardly_token");

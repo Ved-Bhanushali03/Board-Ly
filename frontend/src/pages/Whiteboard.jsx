@@ -410,7 +410,7 @@ const Whiteboard = () => {
   useEffect(() => {
     if (loading || !boardId || !token) return undefined;
 
-    const socket = io("http://localhost:9090", { auth: { token } });
+    const socket = io(import.meta.env.VITE_API_URL || "http://localhost:9090", { auth: { token } });
     socketRef.current = socket;
     socket.on("connect", () => {
       setRemoteCursors({});

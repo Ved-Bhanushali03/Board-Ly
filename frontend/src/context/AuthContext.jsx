@@ -1,7 +1,7 @@
 import { createContext, useContext, useState, useEffect, useRef, useCallback } from "react";
 import axios from "axios";
 
-const API_URL = "http://localhost:9090";
+const API_URL = import.meta.env.VITE_API_URL || "http://localhost:9090";
 const TOKEN_STORAGE_KEY = "boardly_token";
 const AUTH_CHANNEL_NAME = "boardly_auth_channel";
 
